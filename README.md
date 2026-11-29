@@ -1,5 +1,7 @@
 # Hear, then Locate — Acoustic Snake
 
+**English** | [简体中文](README.zh-CN.md)
+
 An EECS 452 project that uses a dual-board microphone array to control Snake in a LiDAR-derived 3D room. This branch adds **two multiplayer modes**: cooperative control of one snake using clap-strength vectors, and keyword competition between independent snakes in the same room.
 
 The microphone array supplies sound direction and received signal strength. The imported LiDAR map supplies the room geometry, obstacles, and food objects. The new playable interface is [snake3d/multiplayer.html](snake3d/multiplayer.html), served by the multiplayer runner at `/multiplayer`. It uses the existing 3D game engine; the original array/calibration page and original clap-contest page remain available.
@@ -7,6 +9,7 @@ The microphone array supplies sound direction and received signal strength. The 
 | Start here | Documentation |
 | --- | --- |
 | Run and understand the two new modes / 新模式玩法与启动 | This README |
+| 中文完整说明：文件改动、算法、玩法与启动 | [README.zh-CN.md](README.zh-CN.md) |
 | Detailed algorithm, API, configuration, and replay / 算法与接口 | [MULTIPLAYER.md](MULTIPLAYER.md) |
 | Original dual-board setup and calibration / 原版接线与校准 | [README-original-main.md](README-original-main.md) |
 | Existing LiDAR room and game engine / 原版 3D 场景 | [snake3d/README.md](snake3d/README.md) |
