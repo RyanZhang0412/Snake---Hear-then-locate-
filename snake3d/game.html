@@ -4,81 +4,115 @@
 <meta charset="utf-8">
 <title>Acoustic Snake 3D</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1014; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  :root { --ink: #f2e5c4; --muted: #b9a888; --gold: #e3b958; --gold2: #8a6a2a; --wood: #2a1d17; --wood2: #3b2a20;
+          --red: #a8322a; --line: #120c09; --serif: "Kreon", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f14; color: var(--ink); font: 15px/1.35 var(--serif); }
   canvas#cv { display: block; width: 100vw; height: 100vh; }
+  #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.65) 100%); }
   button { font: inherit; }
-  #hud { position: fixed; top: 10px; left: 14px; pointer-events: none; }
-  #hud h1 { font-size: 18px; margin: 0 0 6px; color: #fff; }
-  #hud .row { margin: 2px 0; } #hud b { color: #fff; } #hud .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
-  #hud .dead { opacity: .45; text-decoration: line-through; }
-  #topright { position: fixed; top: 10px; right: 14px; display: flex; gap: 6px; }
-  #topright button { background: #262a33; color: #ccc; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
-  #topright button:hover { background: #333845; }
-  #settings { position: fixed; top: 50px; right: 14px; width: 310px; background: rgba(20,22,27,.88); border-radius: 8px;
-              padding: 10px; font-size: 12px; color: #aaa; }
-  #settings input[type=text] { width: 190px; background: #0e1014; color: #ddd; border: 1px solid #333; border-radius: 4px; padding: 3px; }
-  #settings button { background: #2a2e38; color: #ddd; border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
-  #settings .mono { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; color: #ccc; margin-top: 4px; }
-  #cam { position: fixed; right: 14px; bottom: 14px; width: 320px; display: none; }
-  #cam canvas { width: 320px; border-radius: 6px; border: 2px solid #333; display: block; }
-  #cam video { display: none; }
-  #help { position: fixed; bottom: 10px; left: 14px; right: 350px; color: #8a8f99; font-size: 12px; pointer-events: none; }
-  #banner { position: fixed; left: 0; right: 0; top: 40%; text-align: center; background: rgba(10,12,16,.72);
-            padding: 14px 0; display: none; pointer-events: none; }
-  #banner .t { font-size: 24px; font-weight: bold; color: #fff; } #banner .s { color: #bbb; }
-  /* start menu */
-  #menu { position: fixed; inset: 0; background: rgba(8,10,13,.82); display: flex; align-items: center; justify-content: center; }
-  #menu .card { width: 620px; background: #161920; border: 1px solid #2a2f3a; border-radius: 14px; padding: 26px 30px; }
-  #menu h2 { margin: 0; color: #fff; font-size: 26px; } #menu .sub { color: #8a8f99; margin: 4px 0 18px; }
-  #menu .q { color: #9aa0ab; font-size: 12px; letter-spacing: 1px; margin: 16px 0 6px; }
-  #menu .opts { display: flex; gap: 8px; }
-  #menu .opts button { flex: 1; background: #20242d; color: #cfd3da; border: 2px solid transparent; border-radius: 10px; padding: 12px 10px;
-                       cursor: pointer; text-align: left; }
-  #menu .opts button b { display: block; color: #fff; font-size: 15px; margin-bottom: 2px; }
-  #menu .opts button span { font-size: 12px; color: #8a8f99; }
-  #menu .opts button.on { border-color: #2fbf71; background: #1b2a22; }
-  #menu .opts button:disabled { opacity: .35; cursor: default; }
-  #menu .how { margin-top: 16px; font-size: 12.5px; color: #aab0ba; background: #1b1f27; border-radius: 8px; padding: 10px 12px; min-height: 54px; }
-  #menu #go { margin-top: 18px; width: 100%; background: #2fbf71; color: #08140d; font-weight: bold; font-size: 17px; border: 0;
-              border-radius: 10px; padding: 12px; cursor: pointer; }
-  #menu .foot { margin-top: 10px; font-size: 11.5px; color: #6f7480; text-align: center; }
-  #menu .foot a { color: #8fb8ff; }
+  .outline { text-shadow: 2px 0 0 var(--line), -2px 0 0 var(--line), 0 2px 0 var(--line), 0 -2px 0 var(--line),
+             1.5px 1.5px 0 var(--line), -1.5px 1.5px 0 var(--line), 1.5px -1.5px 0 var(--line), -1.5px -1.5px 0 var(--line), 0 4px 6px rgba(0,0,0,.6); }
+
+  /* top bar */
+  #topbar { position: fixed; top: 0; left: 0; right: 0; height: 52px; display: flex; align-items: center; gap: 18px; padding: 0 16px;
+            background: linear-gradient(#3a2a21, #21160f); border-bottom: 3px solid var(--gold2); box-shadow: 0 3px 0 var(--line), 0 6px 14px rgba(0,0,0,.5); }
+  #topbar .title { font-size: 22px; font-weight: bold; color: var(--gold); letter-spacing: 1px; }
+  #players { display: flex; gap: 10px; }
+  .plate { display: flex; align-items: center; gap: 8px; background: rgba(0,0,0,.35); border: 2px solid var(--line); border-radius: 18px;
+           padding: 3px 12px 3px 4px; box-shadow: inset 0 0 0 1px rgba(227,185,88,.35); }
+  .plate .gem { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); box-shadow: inset -3px -3px 0 rgba(0,0,0,.3), inset 2px 2px 0 rgba(255,255,255,.35); }
+  .plate b { font-size: 19px; color: #fff; } .plate .sp { color: var(--muted); font-size: 13px; }
+  .plate.dead { filter: grayscale(1); opacity: .5; }
+  #objplate .gem { background: radial-gradient(circle at 35% 35%, #ffd76a, #c8820e); border-radius: 4px; transform: rotate(45deg); width: 16px; height: 16px; margin: 0 4px; }
+  #topbar .right { margin-left: auto; display: flex; gap: 8px; }
+  .stone { background: linear-gradient(#5a4a3e, #3a2e26); color: var(--ink); border: 2px solid var(--line); border-radius: 8px; padding: 6px 14px; cursor: pointer;
+           box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 3px 0 var(--line); }
+  .stone:hover { filter: brightness(1.15); } .stone:active { transform: translateY(2px); box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 1px 0 var(--line); }
+
+  /* side panel + camera frame */
+  #settings { position: fixed; top: 64px; right: 14px; width: 300px; padding: 12px 14px; font-size: 13.5px; color: var(--muted);
+              background: linear-gradient(#2c2019, #1d1511); border: 3px solid var(--line); border-radius: 10px; box-shadow: inset 0 0 0 2px var(--gold2), 0 6px 14px rgba(0,0,0,.5); }
+  #settings .h { color: var(--gold); font-weight: bold; font-size: 15px; margin-bottom: 6px; }
+  #settings input[type=text] { width: 180px; background: #120d0a; color: var(--ink); border: 2px solid var(--line); border-radius: 5px; padding: 3px 5px; font: inherit; }
+  #settings input[type=range] { accent-color: var(--gold); width: 130px; vertical-align: middle; }
+  #settings .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; color: var(--ink); margin-top: 6px; opacity: .85; }
+  #cam { position: fixed; right: 14px; bottom: 14px; width: 316px; display: none; padding: 6px; background: linear-gradient(#3a2a21, #21160f);
+         border: 3px solid var(--line); border-radius: 10px; box-shadow: inset 0 0 0 2px var(--gold2), 0 6px 14px rgba(0,0,0,.5); }
+  #cam canvas { width: 100%; display: block; border-radius: 4px; } #cam video { display: none; }
+  #help { position: fixed; bottom: 12px; left: 16px; right: 350px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
+
+  /* ribbon banner */
+  #banner { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); display: none; pointer-events: none; text-align: center;
+            min-width: 460px; padding: 14px 70px 16px; background: linear-gradient(#b23b30, #7d2219);
+            clip-path: polygon(0 0, 100% 0, calc(100% - 28px) 50%, 100% 100%, 0 100%, 28px 50%);
+            filter: drop-shadow(0 6px 0 var(--line)); }
+  #banner.small { top: 64px; min-width: 300px; padding: 8px 50px 10px; } #banner.small .t { font-size: 22px; }
+  #banner .t { font-size: 34px; font-weight: bold; color: #fff3d6; } #banner .s { font-size: 16px; color: #ffe2b0; margin-top: 2px; }
+
+  /* start screen */
+  #menu { position: fixed; inset: 0; z-index: 10; overflow-y: auto; padding: 18px 0; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+          background: radial-gradient(ellipse at center, rgba(20,14,10,.78), rgba(5,4,3,.96)); }
+  #menu h1 { margin: 0; font-size: 46px; color: var(--gold); letter-spacing: 3px; line-height: 1; }
+  #menu .tag { color: var(--ink); font-size: 17px; font-style: italic; margin: 6px 0 10px; opacity: .9; }
+  #menu .q { color: var(--muted); font-size: 13px; letter-spacing: 3px; margin: 6px 0 9px; text-align: center; }
+  #menu .opts { display: flex; gap: 18px; justify-content: center; }
+  .cardopt { position: relative; width: 158px; height: 176px; padding: 0; cursor: pointer; border: 3px solid var(--line); border-radius: 12px;
+             background: linear-gradient(#4a3a2e, #2a1f18); color: var(--ink); box-shadow: inset 0 0 0 3px #6b5440, 0 6px 0 var(--line), 0 10px 18px rgba(0,0,0,.5);
+             transition: transform .12s ease, box-shadow .12s ease; text-align: center; }
+  .cardopt:nth-child(odd) { transform: rotate(-1.5deg); } .cardopt:nth-child(even) { transform: rotate(1.5deg); }
+  .cardopt:hover { transform: translateY(-8px) rotate(0); }
+  .cardopt.on { transform: translateY(-12px) rotate(0); box-shadow: inset 0 0 0 3px var(--gold), 0 0 0 3px var(--gold), 0 0 22px 6px rgba(227,185,88,.55), 0 12px 0 var(--line); }
+  .cardopt:disabled { filter: grayscale(1) brightness(.6); cursor: default; transform: none; }
+  .cardopt .name { position: absolute; top: 12px; left: 10px; right: 10px; padding: 4px 0; font-weight: bold; font-size: 17px; color: #fff;
+                   background: linear-gradient(#6d5a4a, #4b3c31); border: 2px solid var(--line); border-radius: 6px; }
+  .cardopt .art { position: absolute; top: 48px; left: 14px; right: 14px; height: 58px; border: 2px solid var(--line); border-radius: 4px 4px 40% 40% / 4px 4px 16px 16px;
+                  display: flex; align-items: center; justify-content: center; font-size: 34px; color: rgba(255,240,210,.92); }
+  .cardopt .txt { position: absolute; top: 114px; left: 12px; right: 12px; font-size: 13.5px; line-height: 1.25; color: var(--ink); }
+  .cardopt .orb { position: absolute; top: -10px; left: -10px; width: 34px; height: 34px; border-radius: 50%; border: 3px solid var(--line);
+                  background: radial-gradient(circle at 35% 35%, #ffdf7a, #c78a12); color: #2a1a05; font-weight: bold; font-size: 18px; line-height: 28px; }
+  .art.red { background: linear-gradient(#8f2c24, #4d140f); } .art.green { background: linear-gradient(#3f7a3a, #1d3d1b); }
+  .art.blue { background: linear-gradient(#335f8f, #172c46); } .art.violet { background: linear-gradient(#6a3c86, #321a42); } .art.amber { background: linear-gradient(#9a6a22, #4a3110); }
+  #menu .how { margin-top: 14px; max-width: 640px; text-align: center; color: var(--ink); font-style: italic; min-height: 42px; }
+  #go { margin-top: 10px; flex-shrink: 0; width: 260px; padding: 12px 0 14px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #fff3d6; cursor: pointer;
+        background: linear-gradient(#c0463a, #7d2219); border: 3px solid var(--line); border-radius: 12px; box-shadow: inset 0 0 0 2px #e98a6a, 0 6px 0 var(--line); }
+  #go:hover { filter: brightness(1.12); } #go:active { transform: translateY(3px); box-shadow: inset 0 0 0 2px #e98a6a, 0 3px 0 var(--line); }
+  #menu .foot { margin-top: 14px; font-size: 13px; color: var(--muted); } #menu .foot a { color: var(--gold); }
 </style>
 </head>
 <body>
 <canvas id="cv"></canvas>
-<div id="hud"><h1>Acoustic Snake 3D</h1><div id="players"></div>
-  <div class="row">Objects left <b id="left">-</b></div></div>
-<div id="topright"><button id="btn-menu">Menu (M)</button><button id="btn-restart">Restart (R)</button></div>
+<div id="vignette"></div>
+<div id="topbar"><span class="title outline">Acoustic Snake</span><div id="players"></div>
+  <div class="plate" id="objplate"><span class="gem"></span>left <b id="left">-</b></div>
+  <div class="right"><button class="stone" id="btn-menu">Menu · M</button><button class="stone" id="btn-restart">Restart · R</button></div></div>
 <div id="settings"></div>
 <div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
-<div id="banner"><div class="t" id="bt"></div><div class="s" id="bs"></div></div>
+<div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
 <div id="help"></div>
 
-<div id="menu"><div class="card">
-  <h2>Acoustic Snake 3D</h2>
-  <div class="sub">A snake flying through our LiDAR scan. The scanned objects are the food.</div>
+<div id="menu">
+  <h1 class="outline">ACOUSTIC SNAKE</h1>
+  <div class="tag">A snake loose in our LiDAR scan. Eat what the scanner saw.</div>
   <div class="q">PLAYERS</div>
   <div class="opts" data-key="players">
-    <button data-v="1"><b>Single player</b><span>one snake</span></button>
-    <button data-v="2"><b>Two players</b><span>same room, same food</span></button>
+    <button class="cardopt" data-v="1"><span class="orb">1</span><span class="name outline">Solo</span><span class="art green">~</span><span class="txt">One snake. Clear the room.</span></button>
+    <button class="cardopt" data-v="2"><span class="orb">2</span><span class="name outline">Two Players</span><span class="art amber">~ ~</span><span class="txt">Same room, same food.</span></button>
   </div>
-  <div class="q" id="q-mp">TWO-PLAYER MODE</div>
+  <div class="q" id="q-mp">TWO-PLAYER RULES</div>
   <div class="opts" data-key="mp">
-    <button data-v="compete"><b>Compete</b><span>own snake each; most points wins</span></button>
-    <button data-v="coop"><b>Co-op</b><span>one shared snake; the two inputs add up</span></button>
+    <button class="cardopt" data-v="compete"><span class="name outline">Duel</span><span class="art red">⚔</span><span class="txt">Bite the other snake's tail to steal it.</span></button>
+    <button class="cardopt" data-v="coop"><span class="name outline">Bond</span><span class="art violet">∞</span><span class="txt">One snake, two of you steering.</span></button>
   </div>
   <div class="q">CONTROL</div>
   <div class="opts" data-key="input">
-    <button data-v="camera"><b>Camera</b><span>point with your index finger</span></button>
-    <button data-v="audio"><b>Audio</b><span>mic array: direction + loudness</span></button>
-    <button data-v="keyboard"><b>Keyboard</b><span>for testing</span></button>
+    <button class="cardopt" data-v="camera"><span class="name outline">Camera</span><span class="art blue">☝</span><span class="txt">Point with your index finger.</span></button>
+    <button class="cardopt" data-v="audio"><span class="name outline">Microphones</span><span class="art blue">♪</span><span class="txt">Make noise from where you want to go.</span></button>
+    <button class="cardopt" data-v="keyboard"><span class="name outline">Keyboard</span><span class="art blue">⌨</span><span class="txt">For testing.</span></button>
   </div>
   <div class="how" id="how"></div>
-  <button id="go">Start</button>
-  <div class="foot">Voice / clap multiplayer with the mic-array server: <a href="multiplayer.html">Boyu's multiplayer page ↗</a>
-    (needs <code>python app.py --multiplayer</code>)</div>
-</div></div>
+  <button id="go" class="outline">EMBARK</button>
+  <div class="foot">Clap and keyword multiplayer with the mic array: <a href="multiplayer.html">Boyu's page</a> (run <code>python app.py --multiplayer</code>)</div>
+</div>
 
 <script type="module">
 import { Level, createWorld, addSnake, setTarget, setSpeed, setSpeedLevel, step, bodyPoints, unit } from "./snake3d.js";
@@ -186,7 +220,7 @@ const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72
 const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
 const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
 let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
-let rings = [], paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
+let rings = [], flash = null, paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
 
 async function load() {
   const meta = await (await fetch(LEVEL_DIR + "level3d.json")).json();
@@ -213,7 +247,7 @@ async function load() {
 function restart() {
   ids = cfg.players === 1 ? ["p1"] : cfg.mp === "coop" ? ["team"] : ["p1", "p2"];
   world = createWorld(level, { pellets: +(Q.get("pellets") ?? 25), seed: (Date.now() & 0xffff) || 1,
-                               snakeCollision: ids.length > 1 ? "die" : "ignore" });
+                               snakeCollision: ids.length > 1 ? "eat" : "ignore" });
   let starts = [level.meta.start];
   if (ids.length > 1) { try { starts = findStarts(level, ids.length); } catch { starts = ids.map(() => level.meta.start); } }
   ids.forEach((id, i) => addSnake(world, id, { start: starts[i % starts.length], dir: [0, 1, 0] }));
@@ -339,21 +373,20 @@ function keyTargets() {
 
 // ---------------- mode switching + menu ----------------
 const HOW = {
-  camera: n => n === 1 ? "Point with your index finger: at the screen = fly into the room, up = rise. The snake keeps its heading when no finger is seen."
-    : "Stand side by side: the player on the left of the camera picture is P1 (green), the right one is P2 (blue). Each points with one index finger.",
-  audio: n => n === 1 ? "Direction from the mic array, speed from loudness. Connect to the localizer's WebSocket (AUDIO_API.md)."
-    : "The mic-array program sends each message with \"player\": 1 or 2 (AUDIO_API.md). Test with tools/fake_audio_server.py --players 2.",
-  keyboard: n => n === 1 ? "Arrows or WASD to move, E / Q up / down, + / − speed."
-    : "P1: W A S D, E up, Q down.   P2: arrow keys, Right Shift or / up, Right Ctrl or . down.   + / − speed.",
+  camera: n => n === 1 ? "Point with your index finger. At the screen flies into the room, up climbs."
+    : "Stand side by side. Left of the camera is P1 (green), right is P2 (blue). One finger each.",
+  audio: n => n === 1 ? "The mic array gives the direction, loudness gives the speed."
+    : "The mic array tags each sound with a player. Loudness is speed.",
+  keyboard: n => n === 1 ? "Arrows or WASD to move. E climbs, Q dives. + and - for speed."
+    : "P1: WASD, E climbs, Q dives.   P2: arrows, right Shift climbs, right Ctrl dives.",
 };
-const MP = { compete: "Compete: same food, most points wins. Hitting yourself or the other snake ends your run.",
-             coop: "Co-op: one shared snake. It goes where the two inputs point together; opposite inputs cancel out." };
+const MP = { compete: "Duel: bite the other snake and its tail is yours. Head to head, the longer snake swallows the shorter.",
+             coop: "Bond: one snake goes where both of you point. Point opposite ways and it stalls." };
 function menuSync() {
   document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b =>
     b.classList.toggle("on", String(cfg[row.dataset.key]) === b.dataset.v)));
-  document.querySelectorAll('[data-key="mp"] button').forEach(b => b.disabled = cfg.players === 1);
-  $("q-mp").style.opacity = cfg.players === 1 ? .35 : 1;
-  $("how").textContent = HOW[cfg.input](cfg.players) + (cfg.players === 2 ? "  " + MP[cfg.mp] : "");
+  $("q-mp").style.display = document.querySelector('[data-key="mp"]').style.display = cfg.players === 1 ? "none" : "";
+  $("how").textContent = (cfg.players === 2 ? MP[cfg.mp] + "  " : "") + HOW[cfg.input](cfg.players);
 }
 document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
   cfg[row.dataset.key] = row.dataset.key === "players" ? +b.dataset.v : b.dataset.v; menuSync();
@@ -368,23 +401,23 @@ function stopInputs() {
   keysDown.clear();
 }
 function settingsUI() {
-  const box = $("settings"), mode = `${cfg.players === 1 ? "Single player" : cfg.mp === "coop" ? "Two players · co-op" : "Two players · compete"} · ${cfg.input}`;
-  if (cfg.input === "camera") box.innerHTML = `<b>${mode}</b><br>
+  const box = $("settings"), mode = `${cfg.players === 1 ? "Solo" : cfg.mp === "coop" ? "Bond" : "Duel"} · ${{ camera: "Camera", audio: "Microphones", keyboard: "Keyboard" }[cfg.input]}`;
+  if (cfg.input === "camera") box.innerHTML = `<div class="h">${mode}</div><br>
     speed <input type="range" id="cspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vcspeed">0.7</span> m/s<br>
     depth bias <input type="range" id="cbias" min="-0.4" max="0.6" step="0.05" value="${Q.get("bias") || 0}"> <span id="vcbias">${Q.get("bias") || 0}</span>
     <span title="A single camera reads a finger as pointing a bit towards the screen. If the snake drifts forward while you point sideways, raise this.">(?)</span>
     <div class="mono" id="camstat">starting camera...</div>`;
-  else if (cfg.input === "audio") box.innerHTML = `<b>${mode}</b><br>
+  else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
     <input type="text" id="wsurl" value="${Q.get("audio") || "ws://localhost:8765"}"> <button id="wsgo">connect</button>
     <div class="mono" id="audstat">not connected</div>`;
-  else box.innerHTML = `<b>${mode}</b><br>${HOW.keyboard(cfg.players)}`;
+  else box.innerHTML = `<div class="h">${mode}</div><br>${HOW.keyboard(cfg.players)}`;
   if (cfg.input === "camera") {
     $("cspeed").oninput = () => { $("vcspeed").textContent = $("cspeed").value; ids.forEach(id => setSpeed(world, id, camSpeed())); };
     $("cbias").oninput = () => { $("vcbias").textContent = $("cbias").value; };
   }
   if (cfg.input === "audio") $("wsgo").onclick = () => connectAudio($("wsurl").value);
-  $("help").textContent = `The view is fixed: right = right, into the screen = forward, up = up. Glowing objects are food (+5, grow): fly over one at any height to eat it; ` +
-    `cyan pellets +1 (get your shadow into the ring). Walls stop you and you slide along them. Space pause · R restart · M menu`;
+  $("help").textContent = "Fly over a glowing object to eat it (+5). Cyan pellets +1. Walls stop you. " +
+    (ids.length === 2 ? "Bite the other snake to take its tail. " : "") + "Space pause.";
 }
 function startGame() {
   stopInputs(); showMenu(false); settingsUI(); restart();
@@ -412,15 +445,15 @@ addEventListener("keyup", e => { keysDown.delete(e.code); });
 
 // ---------------- HUD ----------------
 function buildHud() {
-  $("players").innerHTML = ids.map(id => `<div class="row" id="hud-${id}"><span class="dot" style="background:${css(COLORS[id])}"></span>` +
-    `${NAMES[id]} &nbsp;<b id="sc-${id}">0</b> pts &nbsp;<span id="sp-${id}" style="color:#8a8f99"></span></div>`).join("");
+  $("players").innerHTML = ids.map(id => `<div class="plate" id="hud-${id}"><span class="gem" style="background:${css(COLORS[id])}"></span>` +
+    `${NAMES[id]} <b id="sc-${id}">0</b><span class="sp" id="sp-${id}"></span></div>`).join("");
 }
 function hud() {
   for (const id of ids) {
     const s = world.snakes.get(id);
     $("sc-" + id).textContent = s.score;
-    $("sp-" + id).textContent = s.alive ? `${s.speed.toFixed(1)} m/s` : "out";
-    $("hud-" + id).className = "row" + (s.alive ? "" : " dead");
+    $("sp-" + id).textContent = s.alive ? `${s.length.toFixed(1)} m` : "eaten";
+    $("hud-" + id).className = "plate" + (s.alive ? "" : " dead");
   }
   $("left").textContent = world.foodLeft;
 }
@@ -433,6 +466,7 @@ function frame(now) {
     for (const ev of world.events.splice(0)) {
       if (ev.type === "eat") eatTime[ev.object] = now / 1000;
       if (ev.type === "pellet") pops.push({ pos: ev.pos, t: now / 1000 });
+      if (ev.type === "bite" || ev.type === "swallow") { pops.push({ pos: ev.pos, t: now / 1000, bite: true }); flash = { text: `${NAMES[ev.snake]} ${ev.type === "bite" ? "bites" : "swallows"} ${NAMES[ev.prey]}!`, t: now / 1000 }; }
     }
   }
   if (world) draw(now / 1000);
@@ -493,8 +527,11 @@ function draw(time) {
   }
   for (const g of rings) if (!world.eaten.has(g.idx))   // gold floor ring: fly over it to eat the object
     draw1(SPHERE, G([g.c[0], g.c[1], 0.014]), [g.r, 0.002, g.r], [1, 0.78, 0.1, 0.13 + 0.05 * Math.sin(time * 3 + g.idx)], 0);
-  pops = pops.filter(q => time - q.t < 0.4);
-  for (const q of pops) { const k = (time - q.t) / 0.4, rr = pr * (1 + 4 * k); draw1(SPHERE, G(q.pos), [rr, rr, rr], [0.6, 1, 1, 0.5 * (1 - k)], 0); }
+  pops = pops.filter(q => time - q.t < (q.bite ? 0.7 : 0.4));
+  for (const q of pops) {
+    const k = (time - q.t) / (q.bite ? 0.7 : 0.4), rr = (q.bite ? 0.12 : pr) * (1 + 4 * k);
+    draw1(SPHERE, G(q.pos), [rr, rr, rr], q.bite ? [1, 0.25, 0.15, 0.6 * (1 - k)] : [0.6, 1, 1, 0.5 * (1 - k)], 0);
+  }
   snakes.forEach((s, si) => {
     const c = COLORS[s.id], hd = s.head;
     draw1(CUBE, G([hd[0], hd[1], hd[2] / 2]), [0.02, hd[2], 0.02], [c[0], c[1], c[2], 0.8], 0);   // stalk to the floor
@@ -511,15 +548,16 @@ function draw(time) {
   const alive = snakes.filter(s => s.alive), top = Math.max(...snakes.map(s => s.score));
   const lead = snakes.filter(s => s.score === top);
   const result = ids.length === 2 ? (lead.length === 2 ? `Draw, ${top} : ${top}` : `${NAMES[lead[0].id]} wins, ${snakes.map(s => s.score).join(" : ")}`) : `Score ${top}`;
-  if (world.won) banner("All objects eaten!", `${result} · R to play again · M menu`);
-  else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You hit yourself", `${result} · R to restart · M menu`);
+  if (world.won) banner("Room cleared", `${result} · R again · M menu`);
+  else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You bit yourself", `${result} · R again · M menu`);
   else if (paused) banner("Paused", "Space to resume");
-  else if (!snakes.some(s => s.started)) banner(cfg.input === "camera" ? "Point with your index finger to start"
-      : cfg.input === "audio" ? "Waiting for the audio direction" : "Press a direction key to start", "glowing objects are food; fly over one to eat it");
+  else if (!snakes.some(s => s.started)) banner(cfg.input === "camera" ? "Point to begin" : cfg.input === "audio" ? "Listening..." : "Press a direction",
+      "fly over the glowing objects to eat them");
+  else if (flash && time - flash.t < 1.4) banner(flash.text, "", true);
   else banner(null);
 }
-function banner(t, sub) {
-  $("banner").style.display = t ? "block" : "none";
+function banner(t, sub, small = false) {
+  $("banner").style.display = t ? "block" : "none"; $("banner").classList.toggle("small", small);
   if (t) { $("bt").textContent = t; $("bs").textContent = sub; }
 }
 

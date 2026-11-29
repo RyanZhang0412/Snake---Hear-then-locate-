@@ -10,7 +10,9 @@ export const DEFAULTS = {
   startLength: 0.6,    // body length, m
   growPerFood: 0.3,    // extra length per eaten object, m
   selfCollision: "die",  // "die" | "ignore"
-  snakeCollision: "ignore",  // head into another snake's body: "die" | "ignore"
+  snakeCollision: "ignore",  // head into another snake's body: "eat" | "die" | "ignore"
+  biteCooldown: 0.6,   // s between two bites by the same snake ("eat")
+  minLength: 0.25,     // a snake bitten shorter than this is swallowed whole ("eat")
   pellets: 25,         // random small food kept in the arena; eaten ones respawn elsewhere
   pelletRadius: 0.1,   // drawn size
   pelletHitXY: 0.3,    // a pellet is eaten when the head is this close horizontally, at any height
@@ -236,14 +238,31 @@ export function step(world, dt) {
       }
     }
     // other snakes: the head touching any part of another (living) snake's body
-    if (s.alive && o.snakeCollision === "die") {
+    if (s.alive && o.snakeCollision !== "ignore") {
       for (const other of world.snakes.values()) {
         if (other === s || !other.alive || !other.started) continue;
-        if (bodyPoints(other, o.radius).some(p => dist(s.head, p) < o.radius * 2)) {
+        const body = bodyPoints(other, o.radius), k = body.findIndex(p => dist(s.head, p) < o.radius * 2);
+        if (k < 0) continue;
+        if (o.snakeCollision === "die") {
           s.alive = false; world.events.push({ type: "crash", snake: s.id, into: other.id, t: world.time });
-          if ([...world.snakes.values()].every(x => !x.alive)) world.over = true;
-          break;
-        }
+        } else if (world.time - (s.lastBite ?? -1e9) >= o.biteCooldown) {
+          // "eat": head to head, the longer snake swallows the shorter one (equal: nothing happens);
+          // head into a body, the biter takes everything behind the bite point
+          let eater = s, prey = other, keep = k * o.radius;
+          if (k <= 1) {
+            if (Math.abs(s.length - other.length) < 0.05) continue;
+            if (other.length > s.length) { eater = other; prey = s; }
+            keep = 0;
+          }
+          const taken = prey.length - keep;
+          eater.length += taken * 0.5; eater.score += Math.max(1, Math.round(taken * 10)); eater.lastBite = world.time;
+          const whole = keep < o.minLength;
+          if (whole) prey.alive = false; else prey.length = keep;
+          world.events.push({ type: whole ? "swallow" : "bite", snake: eater.id, prey: prey.id, taken,
+                              pos: body[Math.min(k, body.length - 1)].slice(), t: world.time });
+        } else continue;
+        if ([...world.snakes.values()].every(x => !x.alive)) world.over = true;
+        break;
       }
     }
   }

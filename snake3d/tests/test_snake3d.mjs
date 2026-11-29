@@ -146,3 +146,35 @@ console.log("snake3d tests passed");
   if (!w.eaten.has(spot.obj)) throw new Error(`object ${spot.obj} not eaten from above (z=${spot.p[2].toFixed(2)})`);
   console.log(`footprint test passed: object eaten from z=${spot.p[2].toFixed(2)} m`);
 }
+
+// "eat": a head biting into another snake's body takes the part behind the bite; head to head, the longer one wins
+{
+  const { readFileSync } = await import("node:fs");
+  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
+  const L = new Level(meta, vox), st = meta.start;
+  const mk = () => {
+    const w = createWorld(L, { pellets: 0, snakeCollision: "eat" });
+    const b = addSnake(w, "b", { start: st, dir: [1, 0, 0] });   // b lies along -x behind its head, 1.2 m long
+    b.length = 1.2; b.path = [0.03, 0.6, 1.2, 1.5].map(d => [st[0] - d, st[1], st[2]]).reverse(); b.started = true; b.speed = 0.15;
+    setTarget(w, "b", [1, 0, 0]);
+    return { w, b };
+  };
+  { // bite the middle
+    const { w, b } = mk();
+    const a = addSnake(w, "a", { start: [st[0] - 0.6, st[1] - 0.25, st[2]], dir: [0, 1, 0] }); setTarget(w, "a", [0, 1, 0]);
+    for (let i = 0; i < 60 && !w.events.some(e => e.type === "bite"); i++) step(w, 0.02);
+    const ev = w.events.find(e => e.type === "bite");
+    if (!ev || ev.snake !== "a" || !(b.length < 1.0) || !b.alive || !(a.length > 0.6) || !(a.score > 0))
+      throw new Error(`bite failed: ${JSON.stringify({ ev, bl: b.length, al: a.length, as: a.score })}`);
+    console.log(`bite test passed: b ${b.length.toFixed(2)} m left, a grew to ${a.length.toFixed(2)} m, +${a.score}`);
+  }
+  { // head to head: the longer b swallows the shorter a
+    const { w, b } = mk();
+    const a = addSnake(w, "a", { start: [st[0] + 0.3, st[1], st[2]], dir: [-1, 0, 0] }); setTarget(w, "a", [-1, 0, 0]);
+    for (let i = 0; i < 60 && a.alive; i++) step(w, 0.02);
+    if (a.alive || !b.alive || !w.events.some(e => e.type === "swallow" && e.snake === "b")) throw new Error("head-to-head failed");
+    console.log("head-to-head test passed: the longer snake swallowed the shorter one");
+  }
+}
