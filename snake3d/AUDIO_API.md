@@ -56,8 +56,9 @@ python3 tools/fake_audio_server.py --port 8765
 Its `send_text()` and the message loop are all you need to copy. If you use the `websockets` package
 instead, the whole sender is `await ws.send(json.dumps({"azimuth_deg": a, "elevation_deg": e, "level": l}))`.
 
-## Multiplayer, later
+## Two players (game.html)
 
-The engine, `snake3d.js`, already holds several snakes by id. When multiplayer arrives, messages will get an
-optional `"player": "<id>"` field; without it they steer the local player, so senders written against
-this page keep working.
+In two-player audio mode each message carries `"player": 1` or `"player": 2`; messages without it steer
+player 1, so single-player senders keep working. In **compete** mode each player's messages steer their own
+snake. In **co-op** mode both steer one shared snake: their latest directions (last 1.5 s) are summed, weighted
+by `level`, and the speed follows the mean level. Test with `python3 tools/fake_audio_server.py --players 2`.

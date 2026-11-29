@@ -103,3 +103,21 @@ if (fs.existsSync(dir + "level3d.json")) {
   console.log(`real level: ${meta.objects.length} objects, ${L.foodTotal} reachable, ${W.pellets.length} pellets`);
 }
 console.log("snake3d tests passed");
+
+// two snakes: with snakeCollision "die", driving one head into the other's body ends that snake only
+{
+  const { readFileSync } = await import("node:fs");
+  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
+  const L = new Level(meta, vox), st = meta.start;
+  const w = createWorld(L, { pellets: 0, snakeCollision: "die" });
+  addSnake(w, "a", { start: st, dir: [1, 0, 0] });
+  addSnake(w, "b", { start: [st[0] + 0.5, st[1] - 0.4, st[2]], dir: [0, 1, 0] });
+  setTarget(w, "a", [1, 0, 0]); setTarget(w, "b", [0, 1, 0]);
+  for (let i = 0; i < 200 && w.snakes.get("a").alive && w.snakes.get("b").alive; i++) step(w, 0.02);
+  const a = w.snakes.get("a"), b = w.snakes.get("b");
+  if (a.alive === b.alive) throw new Error(`expected exactly one crash, got a=${a.alive} b=${b.alive}`);
+  if (!w.events.some(e => e.type === "crash")) throw new Error("no crash event");
+  console.log("two-snake crash test passed:", a.alive ? "b" : "a", "crashed");
+}
