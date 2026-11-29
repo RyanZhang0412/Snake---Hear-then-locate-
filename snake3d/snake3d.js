@@ -14,6 +14,7 @@ export const DEFAULTS = {
   pellets: 25,         // random small food kept in the arena; eaten ones respawn elsewhere
   pelletRadius: 0.1,   // drawn size
   pelletHitXY: 0.3,    // a pellet is eaten when the head is this close horizontally, at any height
+  objectHitXY: true,   // an object is eaten when the head is over its footprint (x, y), at any height
   growPerPellet: 0.1,
   scorePellet: 1, scoreObject: 5,
   pelletMinH: 0.2, pelletMaxH: 1.7,   // spawn height range above the floor, m
@@ -49,6 +50,15 @@ export class Level {
     Object.assign(this, { size: v.size, nx: v.nx, ny: v.ny, nz: v.nz, origin: v.origin, vox: voxels });
     this.objects = meta.objects;
     this.foodTotal = meta.objects.filter(o => o.reachable !== false).length;
+    // footprint of each food object seen from above: column (i, j) -> 2 + object index, 0 if none
+    this.foodXY = new Uint8Array(this.nx * this.ny);
+    for (let n = 0; n < voxels.length; n++) if (voxels[n] >= 2) this.foodXY[n % (this.nx * this.ny)] = voxels[n];
+  }
+  // food object under or over p, ignoring height: 0 none, 2+i food object i
+  foodAtXY(p) {
+    const i = Math.floor((p[0] - this.origin[0]) / this.size), j = Math.floor((p[1] - this.origin[1]) / this.size);
+    if (i < 0 || j < 0 || i >= this.nx || j >= this.ny) return 0;
+    return this.foodXY[j * this.nx + i];
   }
   // 0 free, 1 solid (also outside the arena), 2+i food object i
   at(p) {
@@ -187,7 +197,8 @@ export function step(world, dt) {
         s.blocked = true;
       }
       s.head = next;
-      const v = L.at(s.head);
+      let v = L.at(s.head);
+      if (v < 2 && o.objectHitXY) v = L.foodAtXY(s.head);
       if (v >= 2 && !world.eaten.has(v - 1)) {
         world.eaten.add(v - 1);
         s.length += o.growPerFood; s.score += o.scoreObject; s.objects = (s.objects || 0) + 1;
