@@ -10,6 +10,7 @@ export const DEFAULTS = {
   startLength: 0.6,    // body length, m
   growPerFood: 0.3,    // extra length per eaten object, m
   selfCollision: "die",  // "die" | "ignore"
+  snakeCollision: "ignore",  // head into another snake's body: "die" | "ignore"
   pellets: 25,         // random small food kept in the arena; eaten ones respawn elsewhere
   pelletRadius: 0.1,   // drawn size
   pelletHitXY: 0.3,    // a pellet is eaten when the head is this close horizontally, at any height
@@ -218,6 +219,17 @@ export function step(world, dt) {
       for (let i = 6; i < body.length; i++) {
         if (dist(s.head, body[i]) < o.radius * 1.2) {
           s.alive = false; world.events.push({ type: "self", snake: s.id, t: world.time });
+          if ([...world.snakes.values()].every(x => !x.alive)) world.over = true;
+          break;
+        }
+      }
+    }
+    // other snakes: the head touching any part of another (living) snake's body
+    if (s.alive && o.snakeCollision === "die") {
+      for (const other of world.snakes.values()) {
+        if (other === s || !other.alive || !other.started) continue;
+        if (bodyPoints(other, o.radius).some(p => dist(s.head, p) < o.radius * 2)) {
+          s.alive = false; world.events.push({ type: "crash", snake: s.id, into: other.id, t: world.time });
           if ([...world.snakes.values()].every(x => !x.alive)) world.over = true;
           break;
         }

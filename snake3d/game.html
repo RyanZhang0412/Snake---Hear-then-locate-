@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Acoustic Snake 3D</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e1014; color: #ddd; font: 14px/1.4 system-ui, sans-serif; }
+  canvas#cv { display: block; width: 100vw; height: 100vh; }
+  button { font: inherit; }
+  #hud { position: fixed; top: 10px; left: 14px; pointer-events: none; }
+  #hud h1 { font-size: 18px; margin: 0 0 6px; color: #fff; }
+  #hud .row { margin: 2px 0; } #hud b { color: #fff; } #hud .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  #hud .dead { opacity: .45; text-decoration: line-through; }
+  #topright { position: fixed; top: 10px; right: 14px; display: flex; gap: 6px; }
+  #topright button { background: #262a33; color: #ccc; border: 0; border-radius: 6px; padding: 7px 14px; cursor: pointer; }
+  #topright button:hover { background: #333845; }
+  #settings { position: fixed; top: 50px; right: 14px; width: 310px; background: rgba(20,22,27,.88); border-radius: 8px;
+              padding: 10px; font-size: 12px; color: #aaa; }
+  #settings input[type=text] { width: 190px; background: #0e1014; color: #ddd; border: 1px solid #333; border-radius: 4px; padding: 3px; }
+  #settings button { background: #2a2e38; color: #ddd; border: 0; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+  #settings .mono { font-family: ui-monospace, Consolas, monospace; white-space: pre-wrap; color: #ccc; margin-top: 4px; }
+  #cam { position: fixed; right: 14px; bottom: 14px; width: 320px; display: none; }
+  #cam canvas { width: 320px; border-radius: 6px; border: 2px solid #333; display: block; }
+  #cam video { display: none; }
+  #help { position: fixed; bottom: 10px; left: 14px; right: 350px; color: #8a8f99; font-size: 12px; pointer-events: none; }
+  #banner { position: fixed; left: 0; right: 0; top: 40%; text-align: center; background: rgba(10,12,16,.72);
+            padding: 14px 0; display: none; pointer-events: none; }
+  #banner .t { font-size: 24px; font-weight: bold; color: #fff; } #banner .s { color: #bbb; }
+  /* start menu */
+  #menu { position: fixed; inset: 0; background: rgba(8,10,13,.82); display: flex; align-items: center; justify-content: center; }
+  #menu .card { width: 620px; background: #161920; border: 1px solid #2a2f3a; border-radius: 14px; padding: 26px 30px; }
+  #menu h2 { margin: 0; color: #fff; font-size: 26px; } #menu .sub { color: #8a8f99; margin: 4px 0 18px; }
+  #menu .q { color: #9aa0ab; font-size: 12px; letter-spacing: 1px; margin: 16px 0 6px; }
+  #menu .opts { display: flex; gap: 8px; }
+  #menu .opts button { flex: 1; background: #20242d; color: #cfd3da; border: 2px solid transparent; border-radius: 10px; padding: 12px 10px;
+                       cursor: pointer; text-align: left; }
+  #menu .opts button b { display: block; color: #fff; font-size: 15px; margin-bottom: 2px; }
+  #menu .opts button span { font-size: 12px; color: #8a8f99; }
+  #menu .opts button.on { border-color: #2fbf71; background: #1b2a22; }
+  #menu .opts button:disabled { opacity: .35; cursor: default; }
+  #menu .how { margin-top: 16px; font-size: 12.5px; color: #aab0ba; background: #1b1f27; border-radius: 8px; padding: 10px 12px; min-height: 54px; }
+  #menu #go { margin-top: 18px; width: 100%; background: #2fbf71; color: #08140d; font-weight: bold; font-size: 17px; border: 0;
+              border-radius: 10px; padding: 12px; cursor: pointer; }
+  #menu .foot { margin-top: 10px; font-size: 11.5px; color: #6f7480; text-align: center; }
+  #menu .foot a { color: #8fb8ff; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div id="hud"><h1>Acoustic Snake 3D</h1><div id="players"></div>
+  <div class="row">Objects left <b id="left">-</b></div></div>
+<div id="topright"><button id="btn-menu">Menu (M)</button><button id="btn-restart">Restart (R)</button></div>
+<div id="settings"></div>
+<div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
+<div id="banner"><div class="t" id="bt"></div><div class="s" id="bs"></div></div>
+<div id="help"></div>
+
+<div id="menu"><div class="card">
+  <h2>Acoustic Snake 3D</h2>
+  <div class="sub">A snake flying through our LiDAR scan. The scanned objects are the food.</div>
+  <div class="q">PLAYERS</div>
+  <div class="opts" data-key="players">
+    <button data-v="1"><b>Single player</b><span>one snake</span></button>
+    <button data-v="2"><b>Two players</b><span>same room, same food</span></button>
+  </div>
+  <div class="q" id="q-mp">TWO-PLAYER MODE</div>
+  <div class="opts" data-key="mp">
+    <button data-v="compete"><b>Compete</b><span>own snake each; most points wins</span></button>
+    <button data-v="coop"><b>Co-op</b><span>one shared snake; the two inputs add up</span></button>
+  </div>
+  <div class="q">CONTROL</div>
+  <div class="opts" data-key="input">
+    <button data-v="camera"><b>Camera</b><span>point with your index finger</span></button>
+    <button data-v="audio"><b>Audio</b><span>mic array: direction + loudness</span></button>
+    <button data-v="keyboard"><b>Keyboard</b><span>for testing</span></button>
+  </div>
+  <div class="how" id="how"></div>
+  <button id="go">Start</button>
+  <div class="foot">Voice / clap multiplayer with the mic-array server: <a href="multiplayer.html">Boyu's multiplayer page ↗</a>
+    (needs <code>python app.py --multiplayer</code>)</div>
+</div></div>
+
+<script type="module">
+import { Level, createWorld, addSnake, setTarget, setSpeed, setSpeedLevel, step, bodyPoints, unit } from "./snake3d.js";
+import { findStarts } from "./multiplayer_rules.mjs";
+
+const Q = new URLSearchParams(location.search);
+const LEVEL_DIR = (Q.get("level") || "levels/hall_0807/").replace(/([^/])$/, "$1/");
+const $ = id => document.getElementById(id);
+const cv = $("cv"), gl = cv.getContext("webgl2", { antialias: true });
+
+// ---------------- tiny mat4 ----------------
+const M4 = {
+  mul(a, b) { const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; }
+    return o; },
+  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+    o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; },
+  lookAt(e, c, u) {
+    const sub = (a, b) => a.map((v, i) => v - b[i]), nrm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
+    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const z = nrm(sub(e, c)), x = nrm(cross(u, z)), y = cross(z, x);
+    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); },
+  model(t, s, ry = 0) { const c = Math.cos(ry), n = Math.sin(ry);
+    return new Float32Array([c * s[0], 0, -n * s[0], 0, 0, s[1], 0, 0, n * s[2], 0, c * s[2], 0, t[0], t[1], t[2], 1]); },
+};
+// game frame (x right, y forward, z up) -> GL (x right, y up, z towards the viewer)
+const G = p => [p[0], p[2], -p[1]];
+
+function prog(vs, fs, attribs) {
+  const p = gl.createProgram();
+  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  attribs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace("[0]", ""); u[nm] = gl.getUniformLocation(p, nm); }
+  return { p, u };
+}
+const PTS = prog(`#version 300 es
+in vec3 aPos; in float aLab;
+uniform mat4 uVP; uniform float uTime, uPt, uVH; uniform float uEat[64]; uniform vec3 uCtr[64];
+out vec3 vCol;
+void main() {
+  int L = int(aLab + 0.5);
+  vec3 p = vec3(aPos.x, aPos.z, -aPos.y);
+  float size = uPt, h = aPos.z;
+  if (L == 0) vCol = h < 0.06 ? vec3(0.20, 0.23, 0.28) : mix(vec3(0.28, 0.42, 0.58), vec3(0.78, 0.84, 0.92), clamp(h / 2.5, 0., 1.));
+  else {
+    float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + float(L));
+    vCol = mix(vec3(1.0, 0.55, 0.05), vec3(1.0, 0.88, 0.35), pulse);
+    float e = uEat[L];
+    if (e >= 0.0) { float k = clamp((uTime - e) / 0.6, 0., 1.);
+      p = mix(p, uCtr[L] + vec3(0., 1.2 * k, 0.), k * k * (3. - 2. * k)); vCol = mix(vCol, vec3(0.45, 1.0, 0.65), k); size *= 1.0 - k; }
+  }
+  gl_Position = size > 0.0 ? uVP * vec4(p, 1.) : vec4(2., 2., 2., 1.);
+  gl_PointSize = clamp(size * uVH / gl_Position.w, 1.0, 10.0);
+}`, `#version 300 es
+precision mediump float; in vec3 vCol; out vec4 o;
+void main() { vec2 d = gl_PointCoord - 0.5; if (dot(d, d) > 0.25) discard; o = vec4(vCol, 1.); }`, ["aPos", "aLab"]);
+const MESH = prog(`#version 300 es
+in vec3 aPos; in vec3 aNrm; uniform mat4 uVP, uM; out vec3 vN;
+void main() { vN = mat3(uM) * aNrm; gl_Position = uVP * uM * vec4(aPos, 1.); }`, `#version 300 es
+precision mediump float; in vec3 vN; uniform vec4 uCol; uniform float uLit; out vec4 o;
+void main() { float l = 1.0; if (uLit > 0.5) l = 0.4 + 0.6 * max(dot(normalize(vN), normalize(vec3(0.4, 1.0, 0.5))), 0.);
+  o = vec4(uCol.rgb * l, uCol.a); }`, ["aPos", "aNrm"]);
+
+function vao(attribs, index) {
+  const v = gl.createVertexArray(); gl.bindVertexArray(v);
+  for (const [loc, data, size] of attribs) {
+    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+  }
+  gl.bindVertexArray(null); return v;
+}
+const SPHERE = (() => {   // UV sphere, radius 1, as triangles
+  const P = [], N = [], S = 16, R = 10;
+  const pt = (i, j) => { const th = j / R * Math.PI, ph = i / S * 2 * Math.PI; return [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)]; };
+  for (let j = 0; j < R; j++) for (let i = 0; i < S; i++) {
+    const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
+    for (const q of [a, c, b, a, d, c]) { P.push(...q); N.push(...q); }
+  }
+  return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: P.length / 3 };
+})();
+const CUBE = (() => {
+  const P = [], N = [];
+  for (const [ax, sg] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]]) {
+    const u = (ax + 1) % 3, w = (ax + 2) % 3, q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
+    for (const [a, b] of (sg > 0 ? q : q.map(([a, b]) => [b, a]))) {
+      const p = [0, 0, 0]; p[ax] = sg * .5; p[u] = a * .5; p[w] = b * .5; P.push(...p);
+      const nn = [0, 0, 0]; nn[ax] = sg; N.push(...nn);
+    }
+  }
+  return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: 36 };
+})();
+
+// ---------------- game setup ----------------
+const cfg = { players: Q.get("players") === "2" ? 2 : 1, mp: Q.get("mp") === "coop" ? "coop" : "compete",
+              input: ["camera", "audio", "keyboard"].includes(Q.get("input")) ? Q.get("input") : "camera" };
+const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72, 0.22] };
+const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
+const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
+let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
+let paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
+
+async function load() {
+  const meta = await (await fetch(LEVEL_DIR + "level3d.json")).json();
+  const vox = new Uint8Array(await (await fetch(LEVEL_DIR + "voxels.bin")).arrayBuffer());
+  const buf = await (await fetch(LEVEL_DIR + meta.points.file)).arrayBuffer();
+  level = new Level(meta, vox);
+  nPts = meta.points.n;
+  const xyz = new Float32Array(buf, 0, nPts * 3), lab = new Uint8Array(buf, nPts * 12, nPts);
+  ptsVao = vao([[0, xyz, 3], [1, Float32Array.from(lab), 1]]);
+  for (const o of meta.objects) ctr.set(G(o.center), o.id * 3);
+}
+
+function restart() {
+  ids = cfg.players === 1 ? ["p1"] : cfg.mp === "coop" ? ["team"] : ["p1", "p2"];
+  world = createWorld(level, { pellets: +(Q.get("pellets") ?? 25), seed: (Date.now() & 0xffff) || 1,
+                               snakeCollision: ids.length > 1 ? "die" : "ignore" });
+  let starts = [level.meta.start];
+  if (ids.length > 1) { try { starts = findStarts(level, ids.length); } catch { starts = ids.map(() => level.meta.start); } }
+  ids.forEach((id, i) => addSnake(world, id, { start: starts[i % starts.length], dir: [0, 1, 0] }));
+  if (cfg.input === "camera") ids.forEach(id => setSpeed(world, id, camSpeed()));
+  ctrl = {}; eatTime.fill(-1); pops = []; paused = menuOpen;
+  buildHud();
+}
+window.game = { get world() { return world; }, cfg, drive: (...a) => drive(...a) };   // for debugging / automated tests
+
+// One entry point for every input: player p1/p2 wants game-frame direction v (and optionally a loudness level 0..1).
+// Co-op: both players steer the one shared snake; their latest directions are summed (weighted by loudness for audio).
+function drive(pid, v, lvl = null) {
+  if (!world || paused || !v) return;
+  if (ids[0] === "team") {
+    const u = unit(v); if (!u) return;
+    ctrl[pid] = { v: u, w: lvl ?? 1, t: performance.now() };
+    const live = Object.values(ctrl).filter(c => performance.now() - c.t < 1500);
+    const sum = live.reduce((a, c) => a.map((x, i) => x + c.w * c.v[i]), [0, 0, 0]);
+    if (Math.hypot(...sum) > 0.15 * Math.max(1, live.length)) setTarget(world, "team", sum);
+    if (lvl !== null) setSpeedLevel(world, "team", live.reduce((a, c) => a + c.w, 0) / live.length);
+  } else if (world.snakes.has(pid)) {
+    setTarget(world, pid, v);
+    if (lvl !== null) setSpeedLevel(world, pid, lvl);
+  }
+}
+
+// ---------------- input: camera ----------------
+// Player frame of the hand tracker: x right, y up, z towards the screen -> game: x right, y forward, z up.
+const playerToGame = v => [v[0], v[2], v[1]];
+let cam = null, ws = null, keysDown = new Set();
+const camSpeed = () => +($("cspeed")?.value || 0.7);
+
+async function startCamera() {
+  $("cam").style.display = "block";
+  try {
+    const [{ createHandLandmarker, openCamera, BONES }, { handDirections, OneEuro3 }] =
+      await Promise.all([import("./hand_tracker.js"), import("./hand_direction.js")]);
+    const hands = await createHandLandmarker(cfg.players);
+    const video = $("camvid"), { stream, label } = await openCamera({ cameraLabel: Q.get("camera") || undefined });
+    video.srcObject = stream; video.muted = true; await video.play();
+    const filt = { p1: new OneEuro3(1.5, 0.05), p2: new OneEuro3(1.5, 0.05) }, ccv = $("camcv"), g = ccv.getContext("2d");
+    let running = true, lastVT = -1;
+    cam = { stop() { running = false; stream.getTracks().forEach(t => t.stop()); hands.close(); } };
+    const loop = () => {
+      if (!running) return;
+      if (video.readyState >= 2 && video.currentTime !== lastVT) {
+        lastVT = video.currentTime;
+        const now = performance.now(), res = hands.detectForVideo(video, now);
+        g.save(); g.translate(ccv.width, 0); g.scale(-1, 1); g.drawImage(video, 0, 0, ccv.width, ccv.height);
+        // who is who: two players stand side by side; the hand on the left of the (mirrored) picture is player 1
+        const seen = res.worldLandmarks.map((w, i) => ({ i, mx: 1 - res.landmarks[i][0].x })).sort((a, b) => a.mx - b.mx);
+        if (cfg.players === 1) seen.splice(1);
+        seen.forEach((h, k) => { h.pid = cfg.players === 1 ? "p1" : seen.length === 2 ? (k ? "p2" : "p1") : (h.mx < 0.5 ? "p1" : "p2"); });
+        const lines = [label];
+        for (const h of seen) {
+          const lm = res.landmarks[h.i];
+          g.strokeStyle = css(COLORS[h.pid]); g.lineWidth = 4;
+          for (const [a, b] of BONES) { g.beginPath(); g.moveTo(lm[a].x * ccv.width, lm[a].y * ccv.height); g.lineTo(lm[b].x * ccv.width, lm[b].y * ccv.height); g.stroke(); }
+          const d = handDirections(res.worldLandmarks[h.i], res.handedness[h.i]?.[0]?.categoryName);
+          if (d.extension > 1.25) {               // index finger extended: steer
+            const v = filt[h.pid].filter(d.index, now), bias = +($("cbias")?.value || 0);
+            drive(h.pid, playerToGame([v[0], v[1], v[2] - bias]));
+            lines.push(`${NAMES[h.pid]}: right ${v[0].toFixed(2)} up ${v[1].toFixed(2)} screen ${v[2].toFixed(2)}`);
+          } else lines.push(`${NAMES[h.pid]}: hand seen, point with the index finger`);
+        }
+        g.restore();
+        if (cfg.players === 2) {                  // the split line and labels, in screen coordinates
+          g.strokeStyle = "rgba(255,255,255,.35)"; g.setLineDash([8, 8]); g.lineWidth = 2;
+          g.beginPath(); g.moveTo(ccv.width / 2, 0); g.lineTo(ccv.width / 2, ccv.height); g.stroke(); g.setLineDash([]);
+          g.font = "bold 22px system-ui"; g.fillStyle = css(COLORS.p1); g.fillText("P1", 12, 30);
+          g.fillStyle = css(COLORS.p2); g.fillText("P2", ccv.width - 46, 30);
+        }
+        if (!seen.length) lines.push("no hand");
+        if ($("camstat")) $("camstat").textContent = lines.join("\n");
+      }
+      requestAnimationFrame(loop);
+    };
+    loop();
+  } catch (e) { if ($("camstat")) $("camstat").textContent = "camera failed: " + e.message; console.error(e); }
+}
+
+// ---------------- input: audio (AUDIO_API.md; two players add "player": 1 | 2) ----------------
+function audioInput(msg) {
+  if (typeof msg === "string") msg = JSON.parse(msg);
+  let v = null;
+  if (Array.isArray(msg.dir)) v = msg.dir;
+  else if (Number.isFinite(msg.azimuth_cw_deg)) {   // Hear-then-Locate convention: 0 = front, clockwise seen from above
+    const az = msg.azimuth_cw_deg * Math.PI / 180, el = (msg.elevation_deg || 0) * Math.PI / 180;
+    v = [Math.cos(el) * Math.sin(az), Math.cos(el) * Math.cos(az), Math.sin(el)];
+  } else if (Number.isFinite(msg.azimuth_deg)) {
+    const az = msg.azimuth_deg * Math.PI / 180, el = (msg.elevation_deg || 0) * Math.PI / 180;
+    v = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];   // 0 deg = right, 90 = forward
+  }
+  const pid = cfg.players === 2 && String(msg.player ?? 1).replace("p", "") === "2" ? "p2" : "p1";
+  drive(pid, v, Number.isFinite(msg.level) ? msg.level : null);
+  if (Number.isFinite(msg.speed)) for (const id of ids) if (id === pid || id === "team") setSpeed(world, id, msg.speed);
+  if ($("audstat")) $("audstat").textContent = `${ws && ws.readyState === 1 ? "connected" : "local"}\nlast: ${JSON.stringify(msg).slice(0, 90)}`;
+}
+window.audioInput = audioInput;
+function connectAudio(url) {
+  if (ws) ws.close();
+  ws = new WebSocket(url);
+  ws.onopen = () => { if ($("audstat")) $("audstat").textContent = "connected to " + url; };
+  ws.onmessage = e => { try { audioInput(e.data); } catch (err) { console.warn("bad audio message", e.data); } };
+  ws.onclose = () => { if ($("audstat")) $("audstat").textContent = "disconnected"; };
+  ws.onerror = () => { if ($("audstat")) $("audstat").textContent = "cannot connect to " + url; };
+}
+
+// ---------------- input: keyboard ----------------
+const F = [0, 1, 0], B = [0, -1, 0], Lf = [-1, 0, 0], R = [1, 0, 0], U = [0, 0, 1], D = [0, 0, -1];
+const KEYS = { p1: { KeyW: F, KeyS: B, KeyA: Lf, KeyD: R, KeyE: U, KeyQ: D },
+               p2: { ArrowUp: F, ArrowDown: B, ArrowLeft: Lf, ArrowRight: R, ShiftRight: U, Slash: U, ControlRight: D, Period: D } };
+function keyTargets() {
+  if (cfg.input !== "keyboard") return;
+  for (const pid of ["p1", "p2"]) {
+    const map = cfg.players === 1 ? { ...KEYS.p1, ...KEYS.p2 } : KEYS[pid];
+    if (cfg.players === 1 && pid === "p2") continue;
+    let v = [0, 0, 0], any = false;
+    for (const k of keysDown) if (map[k]) { v = v.map((x, i) => x + map[k][i]); any = true; }
+    if (any && Math.hypot(...v) > 0) drive(pid, v);
+  }
+}
+
+// ---------------- mode switching + menu ----------------
+const HOW = {
+  camera: n => n === 1 ? "Point with your index finger: at the screen = fly into the room, up = rise. The snake keeps its heading when no finger is seen."
+    : "Stand side by side: the player on the left of the camera picture is P1 (green), the right one is P2 (blue). Each points with one index finger.",
+  audio: n => n === 1 ? "Direction from the mic array, speed from loudness. Connect to the localizer's WebSocket (AUDIO_API.md)."
+    : "The mic-array program sends each message with \"player\": 1 or 2 (AUDIO_API.md). Test with tools/fake_audio_server.py --players 2.",
+  keyboard: n => n === 1 ? "Arrows or WASD to move, E / Q up / down, + / − speed."
+    : "P1: W A S D, E up, Q down.   P2: arrow keys, Right Shift or / up, Right Ctrl or . down.   + / − speed.",
+};
+const MP = { compete: "Compete: same food, most points wins. Hitting yourself or the other snake ends your run.",
+             coop: "Co-op: one shared snake. It goes where the two inputs point together; opposite inputs cancel out." };
+function menuSync() {
+  document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b =>
+    b.classList.toggle("on", String(cfg[row.dataset.key]) === b.dataset.v)));
+  document.querySelectorAll('[data-key="mp"] button').forEach(b => b.disabled = cfg.players === 1);
+  $("q-mp").style.opacity = cfg.players === 1 ? .35 : 1;
+  $("how").textContent = HOW[cfg.input](cfg.players) + (cfg.players === 2 ? "  " + MP[cfg.mp] : "");
+}
+document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
+  cfg[row.dataset.key] = row.dataset.key === "players" ? +b.dataset.v : b.dataset.v; menuSync();
+}));
+function showMenu(on) {
+  menuOpen = on; $("menu").style.display = on ? "flex" : "none";
+  if (on) { paused = true; menuSync(); }
+}
+function stopInputs() {
+  if (cam) { cam.stop(); cam = null; } $("cam").style.display = "none";
+  if (ws) { ws.close(); ws = null; }
+  keysDown.clear();
+}
+function settingsUI() {
+  const box = $("settings"), mode = `${cfg.players === 1 ? "Single player" : cfg.mp === "coop" ? "Two players · co-op" : "Two players · compete"} · ${cfg.input}`;
+  if (cfg.input === "camera") box.innerHTML = `<b>${mode}</b><br>
+    speed <input type="range" id="cspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vcspeed">0.7</span> m/s<br>
+    depth bias <input type="range" id="cbias" min="-0.4" max="0.6" step="0.05" value="${Q.get("bias") || 0}"> <span id="vcbias">${Q.get("bias") || 0}</span>
+    <span title="A single camera reads a finger as pointing a bit towards the screen. If the snake drifts forward while you point sideways, raise this.">(?)</span>
+    <div class="mono" id="camstat">starting camera...</div>`;
+  else if (cfg.input === "audio") box.innerHTML = `<b>${mode}</b><br>
+    <input type="text" id="wsurl" value="${Q.get("audio") || "ws://localhost:8765"}"> <button id="wsgo">connect</button>
+    <div class="mono" id="audstat">not connected</div>`;
+  else box.innerHTML = `<b>${mode}</b><br>${HOW.keyboard(cfg.players)}`;
+  if (cfg.input === "camera") {
+    $("cspeed").oninput = () => { $("vcspeed").textContent = $("cspeed").value; ids.forEach(id => setSpeed(world, id, camSpeed())); };
+    $("cbias").oninput = () => { $("vcbias").textContent = $("cbias").value; };
+  }
+  if (cfg.input === "audio") $("wsgo").onclick = () => connectAudio($("wsurl").value);
+  $("help").textContent = `The view is fixed: right = right, into the screen = forward, up = up. Glowing objects are food (+5, grow); ` +
+    `cyan pellets +1 (get your shadow into the ring). Walls stop you and you slide along them. Space pause · R restart · M menu`;
+}
+function startGame() {
+  stopInputs(); showMenu(false); settingsUI(); restart();
+  if (cfg.input === "camera") startCamera();
+  if (cfg.input === "audio") connectAudio($("wsurl").value);
+  const u = new URL(location); u.searchParams.set("players", cfg.players); u.searchParams.set("mp", cfg.mp); u.searchParams.set("input", cfg.input);
+  history.replaceState(null, "", u);
+}
+$("go").onclick = startGame;
+$("btn-menu").onclick = () => showMenu(!menuOpen);
+$("btn-restart").onclick = () => { restart(); paused = menuOpen; };
+
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.code === "KeyM" || (e.code === "Escape" && !menuOpen)) { showMenu(!menuOpen); return; }
+  if (menuOpen) { if (e.code === "Enter") startGame(); return; }
+  if (e.code === "KeyR") { restart(); paused = false; }
+  else if (e.code === "Space") { paused = !paused; e.preventDefault(); }
+  else if (cfg.input === "keyboard" && ["Equal", "NumpadAdd", "Minus", "NumpadSubtract"].includes(e.code)) {
+    const d = e.code.includes("Add") || e.code === "Equal" ? 0.1 : -0.1;
+    ids.forEach(id => setSpeed(world, id, world.snakes.get(id).speed + d));
+  } else if (KEYS.p1[e.code] || KEYS.p2[e.code]) { keysDown.add(e.code); keyTargets(); e.preventDefault(); }
+});
+addEventListener("keyup", e => { keysDown.delete(e.code); });
+
+// ---------------- HUD ----------------
+function buildHud() {
+  $("players").innerHTML = ids.map(id => `<div class="row" id="hud-${id}"><span class="dot" style="background:${css(COLORS[id])}"></span>` +
+    `${NAMES[id]} &nbsp;<b id="sc-${id}">0</b> pts &nbsp;<span id="sp-${id}" style="color:#8a8f99"></span></div>`).join("");
+}
+function hud() {
+  for (const id of ids) {
+    const s = world.snakes.get(id);
+    $("sc-" + id).textContent = s.score;
+    $("sp-" + id).textContent = s.alive ? `${s.speed.toFixed(1)} m/s` : "out";
+    $("hud-" + id).className = "row" + (s.alive ? "" : " dead");
+  }
+  $("left").textContent = world.foodLeft;
+}
+
+// ---------------- loop + draw ----------------
+function frame(now) {
+  let dt = Math.min(0.25, (now - lastT) / 1000); lastT = now;   // real time, even at a low frame rate
+  if (world && !paused) {
+    while (dt > 1e-6) { const h = Math.min(0.02, dt); step(world, h); dt -= h; }
+    for (const ev of world.events.splice(0)) {
+      if (ev.type === "eat") eatTime[ev.object] = now / 1000;
+      if (ev.type === "pellet") pops.push({ pos: ev.pos, t: now / 1000 });
+    }
+  }
+  if (world) draw(now / 1000);
+  requestAnimationFrame(frame);
+}
+
+function draw(time) {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth * dpr, h = cv.clientHeight * dpr;
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0.055, 0.063, 0.08, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  const A = level.meta.arena, span = Math.max(A.half_x, A.half_y) * 2;
+  const pitch = 0.98, fov = 0.85, dist = span * 1.12 / Math.min(1, (w / h) / 1.3);   // fixed camera from the near side
+  const look = [0, 0.4, span * 0.1];
+  const VP = M4.mul(M4.persp(fov, w / h, 0.1, 200),
+                    M4.lookAt([look[0], look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch)], look, [0, 1, 0]));
+
+  gl.useProgram(PTS.p);
+  gl.uniformMatrix4fv(PTS.u.uVP, false, VP);
+  gl.uniform1f(PTS.u.uTime, time); gl.uniform1f(PTS.u.uPt, 0.035); gl.uniform1f(PTS.u.uVH, h * 1.2);
+  gl.uniform1fv(PTS.u.uEat, eatTime); gl.uniform3fv(PTS.u.uCtr, ctr);
+  gl.bindVertexArray(ptsVao); gl.drawArrays(gl.POINTS, 0, nPts);
+
+  gl.useProgram(MESH.p); gl.uniformMatrix4fv(MESH.u.uVP, false, VP);
+  const draw1 = (mesh, t, s, col, lit = 1, ry = 0) => {
+    gl.bindVertexArray(mesh.vao);
+    gl.uniformMatrix4fv(MESH.u.uM, false, M4.model(t, s, ry)); gl.uniform4fv(MESH.u.uCol, col); gl.uniform1f(MESH.u.uLit, lit);
+    gl.drawArrays(gl.TRIANGLES, 0, mesh.n);
+  };
+  const r = world.opts.radius, snakes = ids.map(id => world.snakes.get(id));
+  const bodies = snakes.map(s => bodyPoints(s, r * 1.1));
+  snakes.forEach((s, si) => {
+    const c = COLORS[s.id];
+    bodies[si].forEach((p, i) => {
+      const f = i / Math.max(bodies[si].length, 2), rr = i ? r : r * 1.35;
+      const col = !s.alive ? [0.85, 0.25, 0.25, 1] : i ? [c[0] * (1 - 0.4 * f), c[1] * (1 - 0.4 * f), c[2] * (1 - 0.4 * f), 1]
+                : s.blocked ? [1, 0.6, 0.2, 1] : [Math.min(1, c[0] + 0.35), Math.min(1, c[1] + 0.25), Math.min(1, c[2] + 0.3), 1];
+      draw1(SPHERE, G(p), [rr, rr, rr], col);
+    });
+  });
+  for (const o of level.objects) {   // spinning marker above each uneaten object
+    if (world.eaten.has(o.id - 1)) continue;
+    const c = o.center, y = o.top_m + 0.35 + 0.06 * Math.sin(time * 3 + o.id);
+    draw1(CUBE, G([c[0], c[1], y]), [0.16, 0.16, 0.16], o.reachable === false ? [0.6, 0.6, 0.6, 1] : [1, 0.78, 0.1, 1], 1, time * 1.5 + o.id);
+  }
+  const pr = world.opts.pelletRadius;
+  for (const p of world.pellets) {
+    const b = 0.03 * Math.sin(time * 2.5 + p.id);
+    draw1(SPHERE, G([p.pos[0], p.pos[1], p.pos[2] + b]), [pr, pr, pr], [0.3, 0.95, 1.0, 1], 0);
+  }
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+  for (const p of world.pellets) {   // halo + floor ring + stalk, so the height can be judged
+    draw1(SPHERE, G(p.pos), [pr * 1.8, pr * 1.8, pr * 1.8], [0.3, 0.95, 1.0, 0.18 + 0.08 * Math.sin(time * 4 + p.id)], 0);
+    const hr = world.opts.pelletHitXY;
+    draw1(SPHERE, G([p.pos[0], p.pos[1], 0.012]), [hr, 0.002, hr], [0.3, 0.95, 1.0, 0.16 + 0.06 * Math.sin(time * 3 + p.id)], 0);
+    draw1(CUBE, G([p.pos[0], p.pos[1], p.pos[2] / 2]), [0.012, p.pos[2], 0.012], [0.3, 0.95, 1.0, 0.35], 0);
+  }
+  pops = pops.filter(q => time - q.t < 0.4);
+  for (const q of pops) { const k = (time - q.t) / 0.4, rr = pr * (1 + 4 * k); draw1(SPHERE, G(q.pos), [rr, rr, rr], [0.6, 1, 1, 0.5 * (1 - k)], 0); }
+  snakes.forEach((s, si) => {
+    const c = COLORS[s.id], hd = s.head;
+    draw1(CUBE, G([hd[0], hd[1], hd[2] / 2]), [0.02, hd[2], 0.02], [c[0], c[1], c[2], 0.8], 0);   // stalk to the floor
+    bodies[si].forEach((p, i) => { const rr = (i ? r : r * 1.35) * 1.1; draw1(SPHERE, G([p[0], p[1], 0.01]), [rr, 0.002, rr], [0, 0, 0, 0.45], 0); });
+    if (s.started && s.alive) for (let k = 1; k <= 6; k++) {   // target direction: a thin arrow from the head
+      const q = [hd[0] + s.target[0] * k * 0.1, hd[1] + s.target[1] * k * 0.1, hd[2] + s.target[2] * k * 0.1];
+      draw1(SPHERE, G(q), [0.025, 0.025, 0.025], [1, 0.85, 0.2, 0.25 + 0.1 * k], 0);
+    }
+  });
+  gl.depthMask(true); gl.disable(gl.BLEND);
+
+  hud();
+  if (menuOpen) return banner(null);
+  const alive = snakes.filter(s => s.alive), top = Math.max(...snakes.map(s => s.score));
+  const lead = snakes.filter(s => s.score === top);
+  const result = ids.length === 2 ? (lead.length === 2 ? `Draw, ${top} : ${top}` : `${NAMES[lead[0].id]} wins, ${snakes.map(s => s.score).join(" : ")}`) : `Score ${top}`;
+  if (world.won) banner("All objects eaten!", `${result} · R to play again · M menu`);
+  else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You hit yourself", `${result} · R to restart · M menu`);
+  else if (paused) banner("Paused", "Space to resume");
+  else if (!snakes.some(s => s.started)) banner(cfg.input === "camera" ? "Point with your index finger to start"
+      : cfg.input === "audio" ? "Waiting for the audio direction" : "Press a direction key to start", "glowing objects are food; touch one to eat it");
+  else banner(null);
+}
+function banner(t, sub) {
+  $("banner").style.display = t ? "block" : "none";
+  if (t) { $("bt").textContent = t; $("bs").textContent = sub; }
+}
+
+if (!gl) document.body.innerHTML = "<p style='padding:40px'>This browser has no WebGL2.</p>";
+else load().then(() => { restart(); menuSync(); if (Q.get("start") === "1") startGame(); }).catch(err => {
+  document.body.insertAdjacentHTML("beforeend", `<p style="position:fixed;top:45%;width:100%;text-align:center">
+    Couldn't load ${LEVEL_DIR} (${err.message}). Serve the folder: <code>python3 -m http.server 8000</code></p>`);
+  console.error(err);
+});
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
