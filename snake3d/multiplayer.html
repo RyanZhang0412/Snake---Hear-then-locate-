@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Acoustic Snake · Multiplayer</title>
+  <link rel="stylesheet" href="./multiplayer.css">
+  <script type="module" src="./multiplayer.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="/">ACOUSTIC<span>SNAKE</span><small>EECS 452 · LiDAR playground</small></a>
+    <nav aria-label="Game modes">
+      <button type="button" data-mode="cooperative">Cooperative</button>
+      <button type="button" data-mode="competitive">Keyword competition</button>
+      <a href="/snake">Original clap contest ↗</a>
+    </nav>
+    <span id="input-badge" class="badge">CONNECTING</span>
+  </header>
+  <main>
+    <section class="play-column" aria-label="Game arena">
+      <div class="game-heading">
+        <div><p class="eyebrow" id="mode-kicker">ONE ROOM, SHARED SOUND</p><h1 id="mode-title">Cooperative play</h1></div>
+        <div class="game-actions"><button type="button" id="pause">Pause</button><button type="button" id="reset">New round</button></div>
+      </div>
+      <div id="scoreboard" class="scoreboard" aria-label="Player scores"></div>
+      <div class="stage">
+        <canvas id="cv" aria-label="Three-dimensional LiDAR snake game"></canvas>
+        <div class="stage-meta"><span>LiDAR room · shared arena</span><span>Objects left <b id="objects-left">—</b></span></div>
+        <div id="banner" class="banner"><strong id="banner-title">Loading the room…</strong><span id="banner-subtitle">Connecting to the local audio server</span></div>
+        <div class="stage-key"><span class="key-food"></span>Objects +5 <span class="key-pellet"></span>Pellets +1 <span id="keyboard-help">Space · pause</span></div>
+      </div>
+      <div class="bottomline"><span id="connection" role="status">Connecting to local server…</span><span id="resultant">Waiting for input</span></div>
+      <p id="arena-help" class="hint">The view stays fixed. Right is right; forward goes into the room; up increases height.</p>
+    </section>
+    <aside>
+      <section class="panel replay-panel" id="replay-panel" hidden>
+        <p class="eyebrow">YOUR AUDIO RECORDING</p><h2>Watch the recording steer</h2>
+        <p id="replay-source" class="replay-source"></p>
+        <progress id="replay-progress" max="1" value="0" aria-label="Recording playback progress"></progress>
+        <div class="replay-progress-labels"><span id="replay-position">0:00.0</span><span id="replay-duration">0:00.0</span></div>
+        <div class="button-row"><button type="button" id="replay-play" class="primary">Play recording</button><button type="button" id="replay-pause" disabled>Pause</button><button type="button" id="replay-restart">Restart</button></div>
+        <label class="replay-mute"><input type="checkbox" id="replay-mute"> Mute the recording</label>
+        <p id="replay-details" class="hint"></p>
+        <audio id="replay-audio" preload="metadata"></audio>
+      </section>
+      <section class="panel intro">
+        <p class="eyebrow">HOW TO PLAY</p><h2 id="control-title">Registered directions. One snake.</h2>
+        <p id="control-help">Each player registers a direction with one solo clap. During play, clap strength weights those fixed directions. The sum steers the shared snake; equal opposing contributions stop it.</p>
+        <p id="live-status" class="notice" role="status">Waiting for audio status…</p>
+        <a id="calibration-link" class="text-link" href="/" target="_blank" rel="noopener">Open array calibration ↗</a>
+      </section>
+      <section class="panel" id="roster-panel">
+        <div class="panel-title"><h2 id="roster-title">Player directions</h2><span id="registered-count">0 / 10</span></div>
+        <p id="registration-help" class="hint">Select Register, then have that player clap alone.</p>
+        <div id="roster"></div>
+      </section>
+      <section class="panel demo-panel" id="demo-panel" hidden>
+        <p class="eyebrow">SIMULATED INPUT</p><h2>Try the controls</h2>
+        <p class="hint">These controls simulate events. They do not use microphone audio.</p>
+        <div id="demo-cooperative">
+          <button type="button" id="demo-circle" class="wide">Register demo directions</button>
+          <p class="hint">Select players and set their strengths above. One button submits a simultaneous batch.</p>
+          <div class="button-row"><button type="button" id="demo-claps" class="primary">Send selected claps</button><button type="button" id="demo-opposites">Equal opposites</button></div>
+        </div>
+        <div id="demo-competitive" hidden>
+          <label for="demo-word">Player keyword</label><select id="demo-word"></select>
+          <div class="input-row"><label>Azimuth °<input id="demo-azimuth" type="number" min="0" max="359" step="1" value="45"></label><label>Elevation °<input id="demo-elevation" type="number" min="-80" max="80" step="1" value="0"></label></div>
+          <button type="button" id="demo-keyword" class="primary wide">Send keyword + direction</button>
+          <p class="hint">0° front · 90° right · 180° back · 270° left. Only the selected player's snake receives this command.</p>
+        </div>
+      </section>
+      <section class="panel activity-panel"><p class="eyebrow">LAST INPUT</p><div id="last-input">No control event yet.</div><p id="diagnostics" class="hint"></p></section>
+      <p id="message" role="alert" class="message" hidden></p>
+    </aside>
+  </main>
+</body>
+</html>
