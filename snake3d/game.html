@@ -6,7 +6,7 @@
 <style>
   :root { --ink: #f2e5c4; --muted: #b9a888; --gold: #e3b958; --gold2: #8a6a2a; --wood: #2a1d17; --wood2: #3b2a20;
           --red: #a8322a; --line: #120c09; --serif: "Kreon", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #0d0f14; color: var(--ink); font: 15px/1.35 var(--serif); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #2a2433 0%, #15121b 55%, #09080b 100%); color: var(--ink); font: 15px/1.35 var(--serif); }
   canvas#cv { display: block; width: 100vw; height: 100vh; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.65) 100%); }
   button { font: inherit; }
@@ -121,7 +121,7 @@ import { findStarts } from "./multiplayer_rules.mjs";
 const Q = new URLSearchParams(location.search);
 const LEVEL_DIR = (Q.get("level") || "levels/hall_0807/").replace(/([^/])$/, "$1/");
 const $ = id => document.getElementById(id);
-const cv = $("cv"), gl = cv.getContext("webgl2", { antialias: true });
+const cv = $("cv"), gl = cv.getContext("webgl2", { antialias: true, alpha: true });
 
 // ---------------- tiny mat4 ----------------
 const M4 = {
@@ -156,33 +156,60 @@ function prog(vs, fs, attribs) {
   for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace("[0]", ""); u[nm] = gl.getUniformLocation(p, nm); }
   return { p, u };
 }
+// Painted look: warm stone for the scan, depth fog towards the backdrop, dark rims on points, toon-banded meshes.
+const FOG = "vec3(0.075, 0.07, 0.10)";
 const PTS = prog(`#version 300 es
 in vec3 aPos; in float aLab;
-uniform mat4 uVP; uniform float uTime, uPt, uVH; uniform float uEat[64]; uniform vec3 uCtr[64];
-out vec3 vCol;
+uniform mat4 uVP; uniform vec3 uEye; uniform float uTime, uPt, uVH; uniform float uEat[64]; uniform vec3 uCtr[64];
+out vec3 vCol; out float vFog;
+float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 void main() {
   int L = int(aLab + 0.5);
   vec3 p = vec3(aPos.x, aPos.z, -aPos.y);
-  float size = uPt, h = aPos.z;
-  if (L == 0) vCol = h < 0.06 ? vec3(0.20, 0.23, 0.28) : mix(vec3(0.28, 0.42, 0.58), vec3(0.78, 0.84, 0.92), clamp(h / 2.5, 0., 1.));
-  else {
-    float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + float(L));
-    vCol = mix(vec3(1.0, 0.55, 0.05), vec3(1.0, 0.88, 0.35), pulse);
+  float size = uPt, h = aPos.z, n = hash(floor(aPos * 9.0));
+  if (L == 0) {
+    if (h < 0.06) { vCol = vec3(0.2); size = 0.0; }                                  // floor returns: hidden, the flagstones replace them
+    else vCol = mix(vec3(0.30, 0.24, 0.22), vec3(0.72, 0.62, 0.48), clamp(h / 2.6, 0., 1.)) * (0.85 + 0.3 * n);   // stone walls
+  } else {
+    float pulse = 0.5 + 0.5 * sin(uTime * 3.0 + float(L));
+    vCol = mix(vec3(0.95, 0.55, 0.12), vec3(1.0, 0.86, 0.42), pulse) * (0.9 + 0.2 * n);   // treasure gold
     float e = uEat[L];
     if (e >= 0.0) { float k = clamp((uTime - e) / 0.6, 0., 1.);
-      p = mix(p, uCtr[L] + vec3(0., 1.2 * k, 0.), k * k * (3. - 2. * k)); vCol = mix(vCol, vec3(0.45, 1.0, 0.65), k); size *= 1.0 - k; }
+      p = mix(p, uCtr[L] + vec3(0., 1.2 * k, 0.), k * k * (3. - 2. * k)); vCol = mix(vCol, vec3(1.0, 0.95, 0.8), k); size *= 1.0 - k; }
   }
+  vFog = smoothstep(9.0, 22.0, distance(p, uEye));
   gl_Position = size > 0.0 ? uVP * vec4(p, 1.) : vec4(2., 2., 2., 1.);
-  gl_PointSize = clamp(size * uVH / gl_Position.w, 1.0, 10.0);
+  gl_PointSize = clamp(size * uVH / gl_Position.w, 1.0, 12.0);
 }`, `#version 300 es
-precision mediump float; in vec3 vCol; out vec4 o;
-void main() { vec2 d = gl_PointCoord - 0.5; if (dot(d, d) > 0.25) discard; o = vec4(vCol, 1.); }`, ["aPos", "aLab"]);
+precision mediump float; in vec3 vCol; in float vFog; out vec4 o;
+void main() { vec2 d = gl_PointCoord - 0.5; float r = dot(d, d); if (r > 0.25) discard;
+  vec3 c = vCol * mix(1.0, 0.55, smoothstep(0.10, 0.25, r));
+  o = vec4(mix(c, ${FOG}, vFog * 0.85), 1.); }`, ["aPos", "aLab"]);
 const MESH = prog(`#version 300 es
 in vec3 aPos; in vec3 aNrm; uniform mat4 uVP, uM; out vec3 vN;
 void main() { vN = mat3(uM) * aNrm; gl_Position = uVP * uM * vec4(aPos, 1.); }`, `#version 300 es
 precision mediump float; in vec3 vN; uniform vec4 uCol; uniform float uLit; out vec4 o;
-void main() { float l = 1.0; if (uLit > 0.5) l = 0.4 + 0.6 * max(dot(normalize(vN), normalize(vec3(0.4, 1.0, 0.5))), 0.);
+void main() {
+  float l = 1.0;
+  if (uLit > 0.5) { vec3 n = normalize(vN); float d = dot(n, normalize(vec3(0.45, 1.0, 0.55)));
+    l = d > 0.55 ? 1.12 : d > 0.05 ? 0.82 : 0.55;                      // three flat bands, like a painted card
+    l += 0.25 * pow(1.0 - abs(n.z), 6.0) * step(0.0, n.y); }        // thin warm rim on top edges
   o = vec4(uCol.rgb * l, uCol.a); }`, ["aPos", "aNrm"]);
+// flagstone floor over the arena, drawn procedurally
+const FLOOR = prog(`#version 300 es
+in vec3 aPos; uniform mat4 uVP; out vec2 vXY; out vec3 vW;
+void main() { vXY = aPos.xy; vW = vec3(aPos.x, 0.004, -aPos.y); gl_Position = uVP * vec4(vW, 1.); }`, `#version 300 es
+precision mediump float; in vec2 vXY; in vec3 vW; uniform vec3 uEye; uniform float uHalf; out vec4 o;
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+  vec2 q = vXY / 0.8; float row = floor(q.y); q.x += 0.5 * mod(row, 2.0);    // staggered stones, 0.8 m
+  vec2 cell = floor(q), f = fract(q);
+  float edge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)), n = hash(cell);
+  vec3 stone = mix(vec3(0.17, 0.15, 0.15), vec3(0.25, 0.21, 0.19), n) * (0.92 + 0.12 * hash(floor(vXY * 14.0)));
+  vec3 c = mix(vec3(0.07, 0.055, 0.05), stone, smoothstep(0.02, 0.06, edge));
+  float rim = smoothstep(uHalf - 0.6, uHalf, max(abs(vXY.x), abs(vXY.y)));   // darker towards the arena border
+  c *= 1.0 - 0.45 * rim;
+  o = vec4(mix(c, ${FOG}, smoothstep(9.0, 22.0, distance(vW, uEye)) * 0.85), 1.); }`, ["aPos"]);
 
 function vao(attribs, index) {
   const v = gl.createVertexArray(); gl.bindVertexArray(v);
@@ -212,6 +239,23 @@ const CUBE = (() => {
   }
   return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: 36 };
 })();
+const GEM = (() => {   // octahedron, flat-shaded
+  const P = [], N = [], v = [[1, 0, 0], [-1, 0, 0], [0, 1.4, 0], [0, -1.4, 0], [0, 0, 1], [0, 0, -1]];
+  const faces = [[0, 2, 4], [4, 2, 1], [1, 2, 5], [5, 2, 0], [4, 3, 0], [1, 3, 4], [5, 3, 1], [0, 3, 5]];
+  for (const [a, b, c] of faces) {
+    const A = v[a], B = v[b], C = v[c];
+    const u = B.map((x, i) => x - A[i]), w = C.map((x, i) => x - A[i]);
+    let n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+    const l = Math.hypot(...n); n = n.map(x => x / l);
+    if (n[0] * (A[0] + B[0] + C[0]) + n[1] * (A[1] + B[1] + C[1]) + n[2] * (A[2] + B[2] + C[2]) < 0) n = n.map(x => -x);
+    for (const q of [A, B, C]) { P.push(...q); N.push(...n); }
+  }
+  return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: P.length / 3 };
+})();
+let floorVao = null;
+// outline = a bigger dark copy showing only its far side; which face is 'front' depends on how each mesh is wound
+SPHERE.cull = gl.BACK; GEM.cull = gl.FRONT; CUBE.cull = gl.FRONT;
+
 
 // ---------------- game setup ----------------
 const cfg = { players: Q.get("players") === "2" ? 2 : 1, mp: Q.get("mp") === "coop" ? "coop" : "compete",
@@ -231,6 +275,8 @@ async function load() {
   const xyz = new Float32Array(buf, 0, nPts * 3), lab = new Uint8Array(buf, nPts * 12, nPts);
   ptsVao = vao([[0, xyz, 3], [1, Float32Array.from(lab), 1]]);
   for (const o of meta.objects) ctr.set(G(o.center), o.id * 3);
+  { const hx = meta.arena.half_x, hy = meta.arena.half_y;
+    floorVao = vao([[0, new Float32Array([-hx, -hy, 0, hx, -hy, 0, hx, hy, 0, -hx, -hy, 0, hx, hy, 0, -hx, hy, 0]), 3]]); }
   // each object's footprint on the floor (where flying over it eats it): centre + radius, for the gold floor ring
   const acc = {};
   for (let n = 0; n < level.foodXY.length; n++) {
@@ -477,17 +523,19 @@ function draw(time) {
   const dpr = devicePixelRatio || 1, w = cv.clientWidth * dpr, h = cv.clientHeight * dpr;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   gl.viewport(0, 0, w, h);
-  gl.clearColor(0.055, 0.063, 0.08, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
   const A = level.meta.arena, span = Math.max(A.half_x, A.half_y) * 2;
   const pitch = 0.98, fov = 0.85, dist = span * 1.12 / Math.min(1, (w / h) / 1.3);   // fixed camera from the near side
   const look = [0, 0.4, span * 0.1];
-  const VP = M4.mul(M4.persp(fov, w / h, 0.1, 200),
-                    M4.lookAt([look[0], look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch)], look, [0, 1, 0]));
+  const eye = [look[0], look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch)];
+  const VP = M4.mul(M4.persp(fov, w / h, 0.1, 200), M4.lookAt(eye, look, [0, 1, 0]));
+  gl.useProgram(FLOOR.p); gl.uniformMatrix4fv(FLOOR.u.uVP, false, VP); gl.uniform3fv(FLOOR.u.uEye, eye);
+  gl.uniform1f(FLOOR.u.uHalf, Math.max(A.half_x, A.half_y)); gl.bindVertexArray(floorVao); gl.drawArrays(gl.TRIANGLES, 0, 6);
 
   gl.useProgram(PTS.p);
   gl.uniformMatrix4fv(PTS.u.uVP, false, VP);
-  gl.uniform1f(PTS.u.uTime, time); gl.uniform1f(PTS.u.uPt, 0.035); gl.uniform1f(PTS.u.uVH, h * 1.2);
+  gl.uniform3fv(PTS.u.uEye, eye); gl.uniform1f(PTS.u.uTime, time); gl.uniform1f(PTS.u.uPt, 0.035); gl.uniform1f(PTS.u.uVH, h * 1.2);
   gl.uniform1fv(PTS.u.uEat, eatTime); gl.uniform3fv(PTS.u.uCtr, ctr);
   gl.bindVertexArray(ptsVao); gl.drawArrays(gl.POINTS, 0, nPts);
 
@@ -497,6 +545,11 @@ function draw(time) {
     gl.uniformMatrix4fv(MESH.u.uM, false, M4.model(t, s, ry)); gl.uniform4fv(MESH.u.uCol, col); gl.uniform1f(MESH.u.uLit, lit);
     gl.drawArrays(gl.TRIANGLES, 0, mesh.n);
   };
+  const INK = [0.06, 0.035, 0.03, 1];
+  const inked = (mesh, t, s, col, k = 1.18, ry = 0) => {   // dark outline, then the toon-shaded mesh
+    gl.enable(gl.CULL_FACE); gl.cullFace(mesh.cull); draw1(mesh, t, s.map(x => x * k), INK, 0, ry); gl.disable(gl.CULL_FACE);
+    draw1(mesh, t, s, col, 1, ry);
+  };
   const r = world.opts.radius, snakes = ids.map(id => world.snakes.get(id));
   const bodies = snakes.map(s => bodyPoints(s, r * 1.1));
   snakes.forEach((s, si) => {
@@ -505,24 +558,24 @@ function draw(time) {
       const f = i / Math.max(bodies[si].length, 2), rr = i ? r : r * 1.35;
       const col = !s.alive ? [0.85, 0.25, 0.25, 1] : i ? [c[0] * (1 - 0.4 * f), c[1] * (1 - 0.4 * f), c[2] * (1 - 0.4 * f), 1]
                 : s.blocked ? [1, 0.6, 0.2, 1] : [Math.min(1, c[0] + 0.35), Math.min(1, c[1] + 0.25), Math.min(1, c[2] + 0.3), 1];
-      draw1(SPHERE, G(p), [rr, rr, rr], col);
+      inked(SPHERE, G(p), [rr, rr, rr], col, i ? 1.16 : 1.2);
     });
   });
   for (const o of level.objects) {   // spinning marker above each uneaten object
     if (world.eaten.has(o.id - 1)) continue;
     const c = o.center, y = o.top_m + 0.35 + 0.06 * Math.sin(time * 3 + o.id);
-    draw1(CUBE, G([c[0], c[1], y]), [0.16, 0.16, 0.16], o.reachable === false ? [0.6, 0.6, 0.6, 1] : [1, 0.78, 0.1, 1], 1, time * 1.5 + o.id);
+    inked(GEM, G([c[0], c[1], y]), [0.1, 0.1, 0.1], o.reachable === false ? [0.6, 0.6, 0.6, 1] : [1, 0.8, 0.25, 1], 1.25, time * 1.5 + o.id);
   }
   const pr = world.opts.pelletRadius;
   for (const p of world.pellets) {
     const b = 0.03 * Math.sin(time * 2.5 + p.id);
-    draw1(SPHERE, G([p.pos[0], p.pos[1], p.pos[2] + b]), [pr, pr, pr], [0.3, 0.95, 1.0, 1], 0);
+    inked(GEM, G([p.pos[0], p.pos[1], p.pos[2] + b]), [pr * 0.8, pr * 0.8, pr * 0.8], [0.45, 0.85, 1.0, 1], 1.3, time * 2 + p.id);
   }
   gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
   for (const p of world.pellets) {   // halo + floor ring + stalk, so the height can be judged
     draw1(SPHERE, G(p.pos), [pr * 1.8, pr * 1.8, pr * 1.8], [0.3, 0.95, 1.0, 0.18 + 0.08 * Math.sin(time * 4 + p.id)], 0);
     const hr = world.opts.pelletHitXY;
-    draw1(SPHERE, G([p.pos[0], p.pos[1], 0.012]), [hr, 0.002, hr], [0.3, 0.95, 1.0, 0.16 + 0.06 * Math.sin(time * 3 + p.id)], 0);
+    draw1(SPHERE, G([p.pos[0], p.pos[1], 0.012]), [hr, 0.002, hr], [0.3, 0.85, 1.0, 0.08 + 0.04 * Math.sin(time * 3 + p.id)], 0);
     draw1(CUBE, G([p.pos[0], p.pos[1], p.pos[2] / 2]), [0.012, p.pos[2], 0.012], [0.3, 0.95, 1.0, 0.35], 0);
   }
   for (const g of rings) if (!world.eaten.has(g.idx))   // gold floor ring: fly over it to eat the object
