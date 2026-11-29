@@ -9,7 +9,7 @@ This manifest compares the integration against Ryan's `main` at `b2d109b77cf7ad5
 | Existing files modified | 4 |
 | New extension files | 26 |
 | Existing team 3D files imported unchanged | 50 |
-| Added README archive and this manifest | 2 |
+| Added Chinese README, README archive, and this manifest | 3 |
 | Existing files deleted | 0 |
 
 The 50 3D files are existing Ryan/team work from `lidar-snake-3d` commit `4eb2776f30641d5b62f3a3a0b2a96a335ca2b7ac`. Importing them makes the room and engine available alongside the newer audio code. Their Git blob identities are listed below so they are distinguishable from the new multiplayer work.
@@ -60,6 +60,7 @@ The 26 extension files originated in Boyu's `multiplayer-prototype` at `1d2837f4
 
 | File | Purpose |
 | --- | --- |
+| [README.zh-CN.md](README.zh-CN.md) | Complete Chinese guide to the branch's setup, algorithms, two modes, file/code changes, and validation status; linked from the English README. |
 | [README-original-main.md](README-original-main.md) | Exact archive of Ryan's base README; its Git blob remains `c5f4e7b75e43c481ed7a1bc8c197a6e256a1c6af`. |
 | [BRANCH_CHANGES.md](BRANCH_CHANGES.md) | This complete branch manifest. |
 
