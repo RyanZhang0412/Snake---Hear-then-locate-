@@ -23,6 +23,7 @@
   .plate .gem { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); box-shadow: inset -3px -3px 0 rgba(0,0,0,.3), inset 2px 2px 0 rgba(255,255,255,.35); }
   .plate b { font-size: 19px; color: #fff; } .plate .sp { color: var(--muted); font-size: 13px; }
   .plate.dead { filter: grayscale(1); opacity: .5; }
+  #timeplate .glass { font-size: 20px; color: var(--gold); padding-left: 6px; } #timeplate.low b { color: #ff7a5c; }
   #objplate .gem { background: radial-gradient(circle at 35% 35%, #ffd76a, #c8820e); border-radius: 4px; transform: rotate(45deg); width: 16px; height: 16px; margin: 0 4px; }
   #topbar .right { margin-left: auto; display: flex; gap: 8px; }
   .stone { background: linear-gradient(#5a4a3e, #3a2e26); color: var(--ink); border: 2px solid var(--line); border-radius: 8px; padding: 6px 14px; cursor: pointer;
@@ -83,7 +84,8 @@
 <canvas id="cv"></canvas>
 <div id="vignette"></div>
 <div id="topbar"><span class="title outline">Acoustic Snake</span><div id="players"></div>
-  <div class="plate" id="objplate"><span class="gem"></span>left <b id="left">-</b></div>
+  <div class="plate" id="objplate"><span class="gem"></span>treasures <b id="left">-</b></div>
+  <div class="plate" id="timeplate" style="display:none"><span class="glass">⧗</span><b id="clock">3:00</b></div>
   <div class="right"><button class="stone" id="btn-menu">Menu · M</button><button class="stone" id="btn-restart">Restart · R</button></div></div>
 <div id="settings"></div>
 <div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
@@ -95,7 +97,7 @@
   <div class="tag">A snake loose in our LiDAR scan. Eat what the scanner saw.</div>
   <div class="q">PLAYERS</div>
   <div class="opts" data-key="players">
-    <button class="cardopt" data-v="1"><span class="orb">1</span><span class="name outline">Solo</span><span class="art green">~</span><span class="txt">One snake. Clear the room.</span></button>
+    <button class="cardopt" data-v="1"><span class="orb">1</span><span class="name outline">Solo</span><span class="art green">~</span><span class="txt">Eat every treasure before the sand runs out.</span></button>
     <button class="cardopt" data-v="2"><span class="orb">2</span><span class="name outline">Two Players</span><span class="art amber">~ ~</span><span class="txt">Same room, same food.</span></button>
   </div>
   <div class="q" id="q-mp">TWO-PLAYER RULES</div>
@@ -264,7 +266,11 @@ const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72
 const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
 const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
 let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
-let rings = [], flash = null, paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
+const GOAL_TIME = +(Q.get("time") || 180), PELLET_TIME = 3;
+const bestKey = () => `acoustic-snake-best-${LEVEL_DIR}`;
+const clock = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+const stars = t => t <= GOAL_TIME * 0.5 ? 3 : t <= GOAL_TIME * 0.75 ? 2 : 1;
+let goal = null, rings = [], flash = null, paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
 
 async function load() {
   const meta = await (await fetch(LEVEL_DIR + "level3d.json")).json();
@@ -299,6 +305,9 @@ function restart() {
   ids.forEach((id, i) => addSnake(world, id, { start: starts[i % starts.length], dir: [0, 1, 0] }));
   if (cfg.input === "camera") ids.forEach(id => setSpeed(world, id, camSpeed()));
   ctrl = {}; eatTime.fill(-1); pops = []; paused = menuOpen;
+  // solo goal: eat every reachable treasure before the clock runs out; each pellet adds time
+  goal = cfg.players === 1 ? { limit: GOAL_TIME, left: GOAL_TIME, used: 0, timeout: false, best: +localStorage.getItem(bestKey()) || null, saved: false } : null;
+  $("timeplate").style.display = goal ? "" : "none";
   buildHud();
 }
 window.game = { get world() { return world; }, cfg, drive: (...a) => drive(...a) };   // for debugging / automated tests
@@ -432,7 +441,7 @@ function menuSync() {
   document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b =>
     b.classList.toggle("on", String(cfg[row.dataset.key]) === b.dataset.v)));
   $("q-mp").style.display = document.querySelector('[data-key="mp"]').style.display = cfg.players === 1 ? "none" : "";
-  $("how").textContent = (cfg.players === 2 ? MP[cfg.mp] + "  " : "") + HOW[cfg.input](cfg.players);
+  $("how").textContent = (cfg.players === 2 ? MP[cfg.mp] + "  " : `Goal: eat all ${level?.foodTotal ?? ""} treasures in ${clock(GOAL_TIME)}. Pellets add ${PELLET_TIME} s. Faster clears earn more stars.  `) + HOW[cfg.input](cfg.players);
 }
 document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
   cfg[row.dataset.key] = row.dataset.key === "players" ? +b.dataset.v : b.dataset.v; menuSync();
@@ -463,7 +472,7 @@ function settingsUI() {
   }
   if (cfg.input === "audio") $("wsgo").onclick = () => connectAudio($("wsurl").value);
   $("help").textContent = "Fly over a glowing object to eat it (+5). Cyan pellets +1. Walls stop you. " +
-    (ids.length === 2 ? "Bite the other snake to take its tail. " : "") + "Space pause.";
+    (ids.length === 2 ? "Bite the other snake to take its tail. " : `Eat all treasures before the clock hits 0; pellets add ${PELLET_TIME} s. `) + "Space pause.";
 }
 function startGame() {
   stopInputs(); showMenu(false); settingsUI(); restart();
@@ -501,17 +510,22 @@ function hud() {
     $("sp-" + id).textContent = s.alive ? `${s.length.toFixed(1)} m` : "eaten";
     $("hud-" + id).className = "plate" + (s.alive ? "" : " dead");
   }
-  $("left").textContent = world.foodLeft;
+  $("left").textContent = `${level.foodTotal - world.foodLeft} / ${level.foodTotal}`;
+  if (goal) { $("clock").textContent = clock(Math.max(0, goal.left)); $("timeplate").className = "plate" + (goal.left < 30 ? " low" : ""); }
 }
 
 // ---------------- loop + draw ----------------
 function frame(now) {
   let dt = Math.min(0.25, (now - lastT) / 1000); lastT = now;   // real time, even at a low frame rate
+  if (world && !paused && goal && !world.over && world.snakes.get("p1").started) {
+    goal.left -= dt; goal.used += dt;
+    if (goal.left <= 0) { goal.left = 0; goal.timeout = true; world.over = true; }
+  }
   if (world && !paused) {
     while (dt > 1e-6) { const h = Math.min(0.02, dt); step(world, h); dt -= h; }
     for (const ev of world.events.splice(0)) {
       if (ev.type === "eat") eatTime[ev.object] = now / 1000;
-      if (ev.type === "pellet") pops.push({ pos: ev.pos, t: now / 1000 });
+      if (ev.type === "pellet") { pops.push({ pos: ev.pos, t: now / 1000 }); if (goal) { goal.left += PELLET_TIME; flash = { text: `+${PELLET_TIME} s`, t: now / 1000 }; } }
       if (ev.type === "bite" || ev.type === "swallow") { pops.push({ pos: ev.pos, t: now / 1000, bite: true }); flash = { text: `${NAMES[ev.snake]} ${ev.type === "bite" ? "bites" : "swallows"} ${NAMES[ev.prey]}!`, t: now / 1000 }; }
     }
   }
@@ -601,11 +615,19 @@ function draw(time) {
   const alive = snakes.filter(s => s.alive), top = Math.max(...snakes.map(s => s.score));
   const lead = snakes.filter(s => s.score === top);
   const result = ids.length === 2 ? (lead.length === 2 ? `Draw, ${top} : ${top}` : `${NAMES[lead[0].id]} wins, ${snakes.map(s => s.score).join(" : ")}`) : `Score ${top}`;
-  if (world.won) banner("Room cleared", `${result} · R again · M menu`);
+  if (goal && world.won) {
+    if (!goal.saved) { goal.saved = true; if (!goal.best || goal.used < goal.best) { goal.newBest = true; localStorage.setItem(bestKey(), goal.used.toFixed(1)); } }
+    banner(`Victory  ${"★".repeat(stars(goal.used))}${"☆".repeat(3 - stars(goal.used))}`,
+           `All ${level.foodTotal} treasures in ${clock(goal.used)}${goal.newBest ? " · new best!" : goal.best ? ` · best ${clock(goal.best)}` : ""} · R again · M menu`);
+  }
+  else if (goal && goal.timeout) banner("Out of time", `${level.foodTotal - world.foodLeft} of ${level.foodTotal} treasures · R again · M menu`);
+  else if (world.won) banner("Room cleared", `${result} · R again · M menu`);
   else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You bit yourself", `${result} · R again · M menu`);
   else if (paused) banner("Paused", "Space to resume");
-  else if (!snakes.some(s => s.started)) banner(cfg.input === "camera" ? "Point to begin" : cfg.input === "audio" ? "Listening..." : "Press a direction",
-      "fly over the glowing objects to eat them");
+  else if (!snakes.some(s => s.started)) banner(goal ? `Eat all ${level.foodTotal} treasures in ${clock(GOAL_TIME)}`
+      : cfg.input === "camera" ? "Point to begin" : cfg.input === "audio" ? "Listening..." : "Press a direction",
+      goal ? `${cfg.input === "camera" ? "Point" : cfg.input === "audio" ? "Make a sound" : "Press a direction"} to start the clock · pellets add ${PELLET_TIME} s`
+           : "fly over the glowing objects to eat them");
   else if (flash && time - flash.t < 1.4) banner(flash.text, "", true);
   else banner(null);
 }
