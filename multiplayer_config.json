@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "mode": "cooperative",
+  "cooperative": {
+    "batch_ms": 350,
+    "rms_reference": 0.02,
+    "max_speed": 1.8,
+    "dead_zone": 0.03,
+    "registration_seconds": 12,
+    "minimum_separation_deg": 12,
+    "players": [
+      {
+        "id": "p1",
+        "name": "Player 1",
+        "color": "#57e3a4",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p2",
+        "name": "Player 2",
+        "color": "#71b7ff",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p3",
+        "name": "Player 3",
+        "color": "#ffbe69",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p4",
+        "name": "Player 4",
+        "color": "#ee89df",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p5",
+        "name": "Player 5",
+        "color": "#a998ff",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p6",
+        "name": "Player 6",
+        "color": "#f87d8c",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p7",
+        "name": "Player 7",
+        "color": "#6bddd9",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p8",
+        "name": "Player 8",
+        "color": "#d5dd6e",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p9",
+        "name": "Player 9",
+        "color": "#cfa88e",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      },
+      {
+        "id": "p10",
+        "name": "Player 10",
+        "color": "#8db9a3",
+        "azimuth": null,
+        "elevation": null,
+        "gain": 1.0
+      }
+    ]
+  },
+  "competitive": {
+    "speed": 0.7,
+    "min_confidence": 0.65,
+    "cooldown_ms": 350,
+    "players": [
+      {
+        "id": "p1",
+        "name": "Dragon",
+        "keyword": "dragon",
+        "color": "#57e3a4"
+      },
+      {
+        "id": "p2",
+        "name": "Rocket",
+        "keyword": "rocket",
+        "color": "#71b7ff"
+      },
+      {
+        "id": "p3",
+        "name": "Banana",
+        "keyword": "banana",
+        "color": "#ffbe69"
+      },
+      {
+        "id": "p4",
+        "name": "Tiger",
+        "keyword": "tiger",
+        "color": "#ee89df"
+      }
+    ]
+  },
+  "estimator": {}
+}

@@ -1,75 +1,275 @@
-# Hear, then Locate · 双板声源定位
+# Hear, then Locate — Acoustic Snake
 
-**安装 Python 依赖后，双击 `Preview.cmd` 即可预览。** 点「上方」「水平」和「下方」可以检查球面点与右上角的角度是否一致。可以拖动球面，或聚焦球面后用方向键旋转。
+An EECS 452 project that uses a dual-board microphone array to control Snake in a LiDAR-derived 3D room. This branch adds **two multiplayer modes**: cooperative control of one snake using clap-strength vectors, and keyword competition between independent snakes in the same room.
 
-先在仓库目录运行 `python -m pip install -r requirements.txt`。建议使用支持 LiteRT 的 64 位 Python 3.13。
+The microphone array supplies sound direction and received signal strength. The imported LiDAR map supplies the room geometry, obstacles, and food objects. The new playable interface is [snake3d/multiplayer.html](snake3d/multiplayer.html), served by the multiplayer runner at `/multiplayer`. It uses the existing 3D game engine; the original array/calibration page and original clap-contest page remain available.
 
-## 四人贪吃蛇
+| Start here | Documentation |
+| --- | --- |
+| Run and understand the two new modes / 新模式玩法与启动 | This README |
+| Detailed algorithm, API, configuration, and replay / 算法与接口 | [MULTIPLAYER.md](MULTIPLAYER.md) |
+| Original dual-board setup and calibration / 原版接线与校准 | [README-original-main.md](README-original-main.md) |
+| Existing LiDAR room and game engine / 原版 3D 场景 | [snake3d/README.md](snake3d/README.md) |
+| ESP32 firmware and microphone wiring | [firmware/esp32/README.md](firmware/esp32/README.md) |
 
-运行 `Preview.cmd --game` 进入游戏模拟。点「开始」后，可单独模拟每位玩家拍手，或者点「四人同时拍手」，在慢动作中继续模拟，并用滑块改变各自的响度。实机可运行 `Start-Live.cmd --game`。要玩上下移动，请先在定位页完成俯仰校准，再进入游戏。
+## 1. What this branch contains
 
-- 一个方向拍手，等待约 340 毫秒确认是否还有其他方向，然后朝该方向走。
-- 同一短时段内有两个或以上方向，速度降至 0.2 倍。玩家有 1.8 秒继续拍手。每轮最多计四个方向组，参与者应站在不同方向。
-- 每组把本轮每一下拍手起声段在阵列处的 RMS 电平取平均。结束时蛇朝平均最高的方向走。最高两组相差不到 0.6 dB 时维持原方向。平均值不随软件显示增益变化。
-- 每次起声最多输出一个可信方向。多人的掌声完全重叠时可能合成一个方向。高灵敏度下，较轻而且到达时间一致的突发声也能控制游戏，敲击声偶尔会触发。
+The integration combines three existing sources and adds a small entry-point connection:
 
-## 实机测试
+| Source | Content and attribution |
+| --- | --- |
+| Ryan `main`, `b2d109b77cf7ad5765ec19eb6c50e36a2bda72ea` | Base array capture, localization, calibration UI, and original shared-snake clap contest. |
+| Ryan `lidar-snake-3d`, `4eb2776f30641d5b62f3a3a0b2a96a335ca2b7ac` | The complete original `snake3d/` subtree: 50 files imported unchanged, including the engine, level assets, tools, and original documentation. This is existing team work, not new multiplayer authorship. |
+| Boyu multiplayer extension, `1d2837f` | 26 extension files covering multiplayer DSP, control, WebGL UI, tests, launchers, and optional recorded-audio replay. They are itemized in [Section 7](#7-file-and-code-change-map). |
+| This integration | Optional `app.py --multiplayer` dispatch, a capability-gated calibration-page link, matching launchers and mode names, and this documentation. |
 
-1. 保持原有双板接线，接上两块阵列和 ESP32 的 USB，Windows 连接 Wi‑Fi。关闭占用 ESP32 串口或订阅其音频的其他脚本。
-2. **双击 `Start-Live.cmd`**。浏览器会自动打开。脚本通过串口启动现有 ESP32 程序，并接收它发出的双板 UDP 音频。展开「采集详情」可查看生效的板间距。终端按 **Ctrl+C** 可以停止。
-3. 等上板和下板都显示在线，先安静约一秒，让界面测背景声。把声源放在**两板中间高度**，点击「校准俯仰零点」，保持位置发声约 5 秒。也可以用手机播放连续说话声或宽带噪声。
-4. 校准成功后，先在 USB‑C 正前方的中间高度发声，应接近方位角 0°、俯仰角 0°。再用同一个声源分别试上方和下方，每个位置持续发声约一秒。方位角俯视顺时针，俯仰角上方为正，下方为负。声源在接近正上或正下时，界面只显示俯仰角。
+These changes belong on the **multiplayer branch**. They do not require updating the source `main` or `lidar-snake-3d` branches. The original root README is preserved byte-for-byte as [README-original-main.md](README-original-main.md). [BRANCH_CHANGES.md](BRANCH_CHANGES.md) provides the exact integration manifest.
 
-校准前仍会估算水平方位，俯仰角显示为「—」。校准值跟随本次采集，重启后重新校准。球面始终使用单位半径，点表示方向。采集过程中只保留最近的窗口用于计算。
+## 2. Quick start
 
-界面以背景声为参考检测持续发声，并降低接近背景频谱的成分在定位中的权重。三个窗口的方向相近后才显示角度，停止发声后短时间内清除读数。
+### Hardware-free demo
 
-## 拍手和响度
+From the repository root, use Python 3.10 or newer:
 
-- 实机球面用彩色编号标出约 340 毫秒内独立起声的不同拍手方向，最多四个。每次起声最多一个点。右侧有同色编号及对应角度。标记保留约 1.6 秒；校准前显示在赤道上，俯仰角留空。
-- 程序同时检查双板的全频和中频突发声。高灵敏度会先提示「检测到短促声」，用起声段尝试定位。随后，本机的 [YAMNet](https://www.tensorflow.org/lite/examples/audio_classification/overview) 可以把提示更新为「检测到拍手」，并计入已确认次数。单次声音若只符合时频特征，标为「疑似拍手」。方向证据不足时会显示「方向不稳」。高灵敏度也可能把键盘声等短促声音标记为候选。
-- 响度条旁显示计入软件增益的数字电平（dBFS），下方显示原始电平和相对背景声的差值。dBFS 以数字满幅为参考，不能直接换算成声压或距离。
-- 展开「声音设置」。选「检测灵敏度 → 高」可尝试检测较弱的声音，但可能增加误报。「电平软件增益」可选 0 / +6 / +12 dB，只改变电平表显示。当前原始麦克风输出绕过 XVF3800 的板载数字增益。
-- 拍手分类使用随包提供的 Google YAMNet TFLite 模型，许可证见 `LICENSE-yamnet.txt`。测试样本来自 [ESC-50](https://github.com/karolpiczak/ESC-50)，测试音频未随包分发。
-
-## Wi-Fi 音频传输
-
-实机页的 **Audio settings → Wi-Fi audio format（声音设置 → Wi-Fi 音频格式）** 可以切换 ESP32 的发送格式。两档都保留每路 16 kHz 的八路同步音频。USB 串口负责启动与配置，音频经 Wi-Fi UDP 到达电脑。
-
-| 格式 | ESP32 发送内容 | 双板合计带宽 |
-| --- | --- | --- |
-| 低带宽 16 位（支持时默认） | 去除空时隙，每块数据用共享指数编码成有符号 16 位样本，通常三个数据块合并发送 | 满块时约 2.32 Mbps，约 250 包/秒 |
-| 原始无损 | 完整保留 32 位 I²S 时隙，逐包使用无损变长编码或原始字 | 随声音变化，未压缩满块约 6.50 Mbps，约 750 包/秒 |
-
-表中带宽包含应用、UDP 和 IPv4 包头。页面显示电脑实际收到的速率。旧固件仍可使用原始档，支持新协议时才能切换。定位采样率和方向校准在切换时保持一致。试听播放器输出 16 kHz 单声道 PCM16 WAV。
-
-## 语音触发和降噪
-
-在实机页选「语音 · Snake」，说 **Snake** 或 **Hey Snake** 后停一下。识别成功会更新计数，方位稳定时在球面显示彩色点。关闭「背景降噪」可以用同一位置对比。开启时定位会降低持续背景频率的权重，识别会在方向稳定时对齐一块板的四路音频，再压制学习到的稳定背景声。响度表仍读取原始电平。说话音频只在本机内存处理。
-
-说完后点「抓取最近 4 秒」，用「听原始」和「听降噪」比较同一段阵列收音。两个版本使用相同试听增益。缺失的音频段会显示时长并填成静音。页面上的语音计数同时列出匹配口令次数和送去识别的片段数。
-
-要启用语音，先运行 `python -m pip install vosk==0.3.45`。从 [Vosk 模型页](https://alphacephei.com/vosk/models) 下载 `vosk-model-small-en-us-0.15`，解压到 `models/`，也可在启动时用 `--speech-model` 指定解压后的文件夹。模型未安装时照常使用拍手模式。
-
-要补查短句中的 Snake，可再安装 `sherpa-onnx==2.0.3`，从 [关键词模型页](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/) 下载英文 `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`，解压到 `models/` 或通过 `--keyword-model` 指定目录。Vosk 会先排查容易混淆的词，关键词模型在本机处理剩余片段。
-
-## 阵列设置
-
-`array.json` 的板间距设为 **6.0 cm**，对应上下两层麦克风平面的垂直距离。默认麦克风方阵边长 66.6 mm，两板同向朝上、USB‑C 对齐。通道配置的每项是一个 0 起始的音频通道编号，从 USB‑C 一侧沿俯视顺时针列出四个位置。默认顺序需要结合实物测试确认。修改后重新启动。
-
-角度使用 GCC‑PHAT 给球面候选方向打分，搜索网格的步长为 3°。实机角度误差由现场测试确定。零点校准前使用两板各自的板内麦克风对，校准后加入 16 对跨板麦克风，共 28 对。两块板只在共同连续、打包标记通过的窗口中联合计算。如果两板的麦克风无法在垂直方向一一对应，当前中间高度校准方法需要调整。
-
-## 命令行
-
-```powershell
-python app.py
-python app.py --live --serial COM14
-python app.py --live --host "ESP32_IP_ADDRESS"
+```bash
+python -m pip install numpy
+python app.py --multiplayer
 ```
 
-`--host` 用于已经连上 Wi‑Fi 并启动采集的 ESP32。把 `ESP32_IP_ADDRESS` 换成设备的实际地址。`--serial` 可指定 Windows 设备管理器中 ESP32 的端口。界面只在 localhost 提供服务。球面的上下两层网格和赤道分界参考了 [ODAS Studio](https://github.com/introlab/odas_web/blob/master/resources/js/source_sphere.js)。
+The browser opens the new 3D multiplayer page. The default address is `http://127.0.0.1:8000/multiplayer`; the terminal also prints the full page URL. If port 8000 is occupied, add `--port 0` and use the printed address. On Windows, double-click [Multiplayer-Demo.cmd](Multiplayer-Demo.cmd).
 
+The demo is labeled **DEMO · SIMULATED**. It needs no microphone or speech model. Cooperative demo players have ten simulated directions spaced 36° apart; select players, adjust their strength sliders, and send a clap group. Try equal opposing strengths to stop the snake, then increase one side to move toward it. Switch to **Keyword competition** to simulate a keyword and its sound direction.
 
-## ESP32 与阵列接线
+The demo exercises the control bridge, game rules, and rendering. It bypasses audio classification and source estimation, so it does not measure live microphone performance. The imported `snake3d/levels/hall_0807/` assets must be present.
 
-参见 [固件与接线说明](firmware/esp32/README.md)。当前发布包含八路采集、方向球面、拍手提示和响度设置。
+### Live cooperative mode
+
+```bash
+python -m pip install -r requirements-multiplayer.txt
+python app.py --multiplayer --live --mode cooperative
+```
+
+For an explicit device, add either `--serial COM5` or `--host 192.168.1.100`, replacing the example with the actual device. `--host` assumes capture has already started. The Windows shortcut is [Multiplayer-Live.cmd](Multiplayer-Live.cmd). Complete array calibration and individual player registration before playing; see [Section 5](#5-live-hardware-calibration-and-coordinates).
+
+### Live keyword competition
+
+Install the live dependencies above, then provide an extracted local Vosk model directory:
+
+```bash
+python app.py --multiplayer --live --mode competitive --speech-model models/vosk-model-small-en-us-0.15
+```
+
+The model is detected automatically at that default path when present. Installing the Python package does not install its model. Missing model/dependency messages appear in the console and UI.
+
+Direct execution remains supported:
+
+```bash
+python multiplayer_app.py
+python multiplayer_app.py --live --mode cooperative
+python app.py --multiplayer --help
+```
+
+### Original entry points
+
+```bash
+python app.py
+python app.py --live
+python app.py --game
+python app.py --live --game
+```
+
+Without `--multiplayer`, `app.py` retains its original capture/calibration/game path and flags. `/snake` is the **original shared-snake clap contest**, also linked from the new page. A Multiplayer link appears on the calibration page only when the running server advertises `multiplayer_url: "/multiplayer"`. The standalone original `snake3d/index.html` is an imported application; the new microphone-to-multiplayer connection is implemented in `snake3d/multiplayer.html`.
+
+## 3. The two new modes
+
+| Rule | Cooperative | Keyword competition |
+| --- | --- | --- |
+| CLI/config mode | `cooperative` | `competitive` |
+| Players | Up to 10 registered directions | 4 players by default |
+| Snakes | One shared snake | One independent snake per player |
+| Player ownership | Registered acoustic direction | Spoken keyword: Dragon, Rocket, Banana, or Tiger |
+| Heading | Sum of registered direction vectors weighted by estimated received clap RMS | Direction of the utterance that contains the keyword |
+| Speed | Magnitude of the vector sum, capped at 1.8 m/s by default | Fixed 0.7 m/s by default |
+| Room | One common LiDAR room | One common LiDAR room, shared food and pellets |
+| Simultaneous input | Group claps within 350 ms; overlapping-source estimates are conditional | One utterance at a time; overlapping voices are not separated |
+
+### Cooperative: combine the players' contributions
+
+1. Calibrate the array, then register each player's direction using a solo clap.
+2. Keep the array and players at their registered positions. Fewer than ten players can participate.
+3. Players clap within a 350 ms group. The strongest estimated clap for each player contributes once to that group.
+4. The shared snake moves along the resulting vector. Stronger received claps contribute more; opposing contributions can partially or completely cancel.
+5. Collect food while coordinating turns, vertical motion, and speed. A successful command remains active until the next group, cancellation, reset, or connection loss; silence alone is not a stop command.
+
+For example, equal front and right contributions produce a diagonal heading. Equal front and back contributions stop the snake. A front contribution twice as strong as the back contribution produces a forward resultant. Repeating one player's clap within the same group replaces their previous contribution only if it is stronger; it does not accumulate extra force.
+
+### Keyword competition: one word chooses one snake
+
+The default assignment is:
+
+| Player | Say | Controlled snake |
+| --- | --- | --- |
+| p1 | **Dragon** or **Hey Dragon** | Dragon |
+| p2 | **Rocket** or **Hey Rocket** | Rocket |
+| p3 | **Banana** or **Hey Banana** | Banana |
+| p4 | **Tiger** or **Hey Tiger** | Tiger |
+
+Speak the assigned word from the direction in which that snake should move. The recognized keyword determines ownership, while the same utterance's acoustic direction determines steering. A player can move around the array without changing which snake their keyword controls. **There are no room sectors.** This is keyword-based ownership, not speaker authentication: anyone saying Dragon can command the Dragon snake.
+
+All snakes compete for the same room's food and pellets. They pass through other players' snakes, while self-collision still ends that player's run. Each snake keeps its own heading, speed, and score. The highest score wins when the room's food-object completion condition is reached; ties are displayed. Speak in turns: the recognizer accepts one utterance at a time and rejects ambiguous keywords or unstable directions.
+
+## 4. What changed from the original clap contest
+
+The original `/snake` game selects one direction after comparing received clap levels. Cooperative control combines all accepted player contributions. Keyword competition gives different players independent snakes.
+
+| Behavior | Original shared-snake clap contest | New cooperative mode |
+| --- | --- | --- |
+| Direction groups | Up to 4 per contest | Up to 10 registered players |
+| Short grouping interval | About 340 ms | 350 ms, using audio sample indices |
+| Multiple participants | Slow to 0.2× for a 1.8 s contest | Form one weighted vector from the group |
+| Level rule | Average onset RMS within each direction group; highest average wins | Keep each player's strongest estimated RMS, then sum their weighted direction vectors |
+| Opposing equal input | The original close-level tie rule keeps the previous direction | Near-zero resultant stops the shared snake |
+| Motion strength | Existing contest speed rules | Resultant magnitude sets speed, with a cap and uncertainty stop |
+
+In both systems, **RMS measures received audio amplitude**. A GCC-PHAT localization score is evidence for a direction, not a player's loudness. The software level-meter display gain also does not determine force.
+
+### Cooperative DSP and control
+
+`RegisteredClapEstimator.estimate()` in [multiplayer_core.py](multiplayer_core.py) analyzes the original pipeline's classified eight-channel onset frame. It constructs steering responses for the registered directions, estimates per-player signal levels, and passes those levels to `combine_vectors()`:
+
+```text
+u_i = [cos(elevation_i) cos(azimuth_i),
+       cos(elevation_i) sin(azimuth_i),
+       sin(elevation_i)]
+a_i = player_gain_i * received_RMS_i / rms_reference
+v   = sum(a_i * u_i)
+heading = v / length(v)
+speed   = min(max_speed, length(v))
+```
+
+The default reference RMS is 0.02, player gain is 1, and maximum speed is 1.8 m/s. One player at received RMS 0.02 contributes 1 m/s before clipping. Contributions are not normalized by their total strength. Received digital RMS is not calibrated sound pressure at a player's hands; distance and room acoustics affect it.
+
+Sparse, well-explained mixtures use a regularized complex-amplitude fit. Dense overlaps use nonnegative spatial-covariance power fitting over four frequency bands within 1–6.5 kHz, with a diffuse-noise component. The dense estimator estimates source powers under an independent broadband-source model; it does not reconstruct ten arbitrary waveforms from eight microphones.
+
+`MultiplayerBridge.receive_claps()` and `advance_audio()` in [mp_bridge.py](mp_bridge.py) group onsets by sample time and wait for the classification watermark. `combine_vectors()` stops for near-cancellation or excessive resultant uncertainty. Explicitly ambiguous attribution also stops motion. These conservative decisions are part of the control behavior, not a guarantee of ten-person separation in a real room.
+
+## 5. Live hardware, calibration, and coordinates
+
+The multiplayer extension reuses the current dual-board capture hardware and firmware. It adds no new hardware requirement. The existing setup delivers eight microphone channels at 16 kHz to the computer: USB serial starts/configures the ESP32, and Wi-Fi UDP carries the audio. The 3D game uses the imported LiDAR-derived room assets; this multiplayer path does not require a live LiDAR stream during play.
+
+The current [array.json](array.json) specifies a **6.0 cm vertical separation** between microphone planes, a 66.6 mm microphone square, and aligned board orientations. Confirm that this matches the physical assembly and channel mapping. Use the [original setup instructions](README-original-main.md) and [firmware wiring guide](firmware/esp32/README.md) for the existing hardware procedure.
+
+1. Start the live multiplayer runner and open **Array calibration** from the multiplayer page.
+2. Wait for both boards and fresh audio. Allow the background estimate to settle.
+3. Place a broadband sound source at the midpoint height between the boards. Run the original elevation-zero calibration for about five seconds.
+4. Check front/mid-height, upper, and lower directions. Calibration is required before a reliable 3D-control demonstration.
+5. For Cooperative mode, return to the multiplayer page, select **Register** for one player, wait for listening to begin, and have only that player clap. Repeat for the remaining players.
+6. Keep players and array fixed afterward; re-register after movement. Directions closer than the configured minimum separation are rejected.
+
+Live player directions begin unregistered unless explicitly supplied in the config; simulated positions are not silently reused. Calibration provides the cross-board timing correction. Before calibration, the estimator uses independent planar-board information and marks elevation uncalibrated. The localization path uses 12 within-board pairs before calibration and all 28 pairs after adding the 16 cross-board pairs. Calibration and reliable stream alignment remain necessary even when both boards are physically connected.
+
+Registrations survive **New round** within a server session. Restarting capture requires checking calibration again; restarting the server starts a fresh registration session unless directions are configured explicitly.
+
+| Convention | Values |
+| --- | --- |
+| Array/DSP vector | `[front, right, up]` |
+| Browser/game control vector | `[right, front, up]` |
+| Azimuth | 0° front, 90° right, 180° back, −90° left; clockwise seen from above |
+| Elevation | Positive up, negative down |
+| Conversion | `MultiplayerBridge._combine()` and `receive_keyword()` swap the first two components |
+
+## 6. Honest limits and validation status
+
+**Ten registered players is the supported roster size, not a measured guarantee that ten fully overlapping claps can always be attributed.** The estimator relies on distinct registered directions, sufficient spatial/frequency diversity, broadband events, and usable signal-to-noise ratio. Strong reflections, coherent signals, neighboring directions, large level differences, or incorrect geometry/calibration can make the result unreliable. Diagnostics and uncertainty stops are shown in the UI.
+
+Keyword competition processes one utterance at a time. It does not separate overlapping speakers or infer personal identity from a voice. Neither demo inputs nor mono/stereo audio replay validate eight-channel localization.
+
+The assembled integration passed **93 Python tests** with `python -m unittest discover -s tests -q` (5.953 s). All three Node suites listed below passed, along with syntax checks of `ui.js` and `snake3d/multiplayer.js`. Actual CLI/HTTP smoke checks passed for the original app, original `--game`, new Cooperative entry point, and new Keyword competition entry point. These checks cover control logic, source-fitting models, timing, registration, keyword routing, HTTP compatibility, replay, and game rules.
+
+A working browser was not available for this integration, so WebGL rendering and interactive browser behavior remain unverified. Physical eight-channel microphone-array tests and a local Vosk-model trial have not been performed. Successful syntax, unit, and HTTP checks do not establish real-room acoustic performance.
+
+Reproducible checks:
+
+```bash
+python -m unittest discover -s tests -v
+node snake3d/tests/test_snake3d.mjs
+node snake3d/tests/test_hand_direction.mjs
+node snake3d/tests/test_multiplayer_rules.mjs
+node --check ui.js
+node --check snake3d/multiplayer.js
+```
+
+For live acceptance, check direction registration, a single clap's level-to-speed response, opposing-player cancellation, two-source attribution, background noise/reflections, and stream-loss stops. Increase concurrent players only after measuring the smaller cases. For keywords, check each word, the same word from multiple directions, rejected ambiguous phrases, and that only the intended snake turns.
+
+## 7. File and code change map
+
+### Existing root files modified by this integration
+
+| File | Code or content changed | Result |
+| --- | --- | --- |
+| [app.py](app.py) | `main()` recognizes optional `--multiplayer` and delegates remaining arguments to `multiplayer_app.main(argv)` | One familiar entry point; the original path remains the default. |
+| [index.html](index.html) | Adds an initially hidden Multiplayer link | Navigation from calibration when multiplayer is available. |
+| [ui.js](ui.js) | Reads `snapshot.multiplayer_url` and reveals the link only for `/multiplayer` | The original runner does not advertise a dead multiplayer link. |
+| [README.md](README.md) | Replaced with this project/integration guide | Explicit mode rules, provenance, launch commands, file map, and limits. |
+
+[README-original-main.md](README-original-main.md) is a new exact archive of the original root README. Existing firmware, capture/localization modules, original `snake.js` contest, and the 50 imported `snake3d/` files are reused. The extension supplies separate adapters and UI files rather than rewriting the imported game engine.
+
+### All 26 imported extension files
+
+These files originate from the Boyu extension. During integration, the new runner accepts forwarded CLI arguments and advertises the multiplayer URL; the new Windows launchers use `app.py --multiplayer`; user-facing mode labels and this documentation use descriptive names.
+
+| # | File | Key code / purpose |
+| --- | --- | --- |
+| 1 | [multiplayer_app.py](multiplayer_app.py) | `MultiplayerEngine.on_window()`, `_clap()`, `multiplayer_state()`, and `snapshot()` integrate capture; `multiplayer_handler_for()` serves local APIs; `main(argv=None)` runs demo/live/replay. |
+| 2 | [multiplayer_core.py](multiplayer_core.py) | `RegisteredClapEstimator.estimate()`, `_sparse()`, and `_power()` estimate registered-source levels; `direction_vector()` and `combine_vectors()` implement the cooperative control law. |
+| 3 | [mp_bridge.py](mp_bridge.py) | `MultiplayerBridge` manages registration, `receive_claps()`, `advance_audio()`, `receive_keyword()`, reset/session epochs, and event publication. |
+| 4 | [multiplayer_speech.py](multiplayer_speech.py) | `KeywordRouter.match_result()`, `KeywordRecognizer.recognize()`, and `MultiplayerSpeechTrigger.recognize()` associate a whole keyword and its utterance direction. |
+| 5 | [mp_demo_sender.py](mp_demo_sender.py) | `post()` and `main()` send simulated clap or keyword commands to a running demo server. |
+| 6 | [mp_audio_file.py](mp_audio_file.py) | `decode_audio()`, `detect_transients()`, `build_replay_plan()`, and `write_pcm16_wav()` prepare optional local recording replay. |
+| 7 | [mp_replay.py](mp_replay.py) | `replay_config()`, `compile_controls()`, `AudioReplay`, and `byte_range()` synchronize recording playback and cooperative controls. |
+| 8 | [multiplayer_config.json](multiplayer_config.json) | Default Cooperative mode; both rosters, grouping, gains, speed limits, registration, and recognition thresholds. |
+| 9 | [multiplayer_config_competitive.json](multiplayer_config_competitive.json) | Same configuration structure, with Keyword competition selected initially. |
+| 10 | [requirements-multiplayer.txt](requirements-multiplayer.txt) | Includes the original live requirements and Vosk. Demo needs only NumPy. |
+| 11 | [Multiplayer-Demo.cmd](Multiplayer-Demo.cmd) | Windows launcher for `python app.py --multiplayer`. |
+| 12 | [Multiplayer-Live.cmd](Multiplayer-Live.cmd) | Windows launcher for `python app.py --multiplayer --live`. |
+| 13 | [Multiplayer-Replay.cmd](Multiplayer-Replay.cmd) | Windows recording launcher; accepts a dropped audio path and assigns a replay direction. |
+| 14 | [MULTIPLAYER.md](MULTIPLAYER.md) | Detailed operation, algorithms, API, configuration, and replay reference. |
+| 15 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | New playable page: mode selection, roster, registration, scores, diagnostics, demo, and replay controls. |
+| 16 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | Layout and visual styling for the new page. |
+| 17 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | `updateState()`, `poll()`, `frame()`, and `createRenderer()` connect APIs, controls, game simulation, and WebGL rendering. |
+| 18 | [snake3d/multiplayer_rules.mjs](snake3d/multiplayer_rules.mjs) | `findStarts()`, `makeMultiplayerWorld()`, `applyControl()`, `ControlCursor`, and `winners()` adapt the unchanged 3D engine. |
+| 19 | [tests/test_multiplayer_core.py](tests/test_multiplayer_core.py) | Vector algebra, amplitude fitting, uncertainty, noise, calibration, and synthetic mixtures. |
+| 20 | [tests/test_multiplayer_bridge.py](tests/test_multiplayer_bridge.py) | Registration, grouping, ownership, modes, reset, and event behavior. |
+| 21 | [tests/test_multiplayer_timing.py](tests/test_multiplayer_timing.py) | Acquisition-time grouping, delayed classification, and registration/session races. |
+| 22 | [tests/test_multiplayer_speech.py](tests/test_multiplayer_speech.py) | Whole-keyword matching, confidence rejection, phrase ambiguity, and utterance direction. |
+| 23 | [tests/test_multiplayer_http.py](tests/test_multiplayer_http.py) | New endpoints, request validation, original-route compatibility, and original 3D HTML/CSP preservation. |
+| 24 | [tests/test_audio_file.py](tests/test_audio_file.py) | Audio decoding, transient candidates, level preservation, and replay-plan creation. |
+| 25 | [tests/test_audio_replay.py](tests/test_audio_replay.py) | Recording/control timing, pause/restart behavior, and media range serving. |
+| 26 | [snake3d/tests/test_multiplayer_rules.mjs](snake3d/tests/test_multiplayer_rules.mjs) | Multi-snake world rules, controls, event cursors, stopping, and diagnostics. |
+
+In the new runner, `MultiplayerHandler.send_content()` computes exact SHA-256 Content Security Policy allowances for the unchanged inline scripts/styles in the original `/snake3d/index.html` and `hand3d.html`, accounting for browser line-ending normalization. It also permits their local WebSocket audio connection. The default policy for other pages is preserved. The static handler supplies the appropriate MIME types for `.wasm` and `.task` files when the original optional MediaPipe assets are installed. This serves the imported original HTML without rewriting its contents; it does not claim that the original standalone audio page is connected to the new multiplayer controls.
+
+### Original code reused by the extension
+
+`MultiplayerEngine` subclasses `Engine` from [app.py](app.py). The extension reuses [stream.py](stream.py) for acquisition, [localize.py](localize.py) for array geometry/localization, [sound_events.py](sound_events.py) for clap events, and [speech_events.py](speech_events.py) for utterance processing. [snake3d/multiplayer_rules.mjs](snake3d/multiplayer_rules.mjs) calls `createWorld()`, `addSnake()`, `setTarget()`, and `setSpeed()` from the imported [snake3d/snake3d.js](snake3d/snake3d.js).
+
+The pre-existing 3D room/game files and all associated assets/tools remain credited to their original source. See [snake3d/README.md](snake3d/README.md) for their map construction and standalone game workflow.
+
+## 8. Optional recorded-audio replay
+
+Replay is an **input/testing option for Cooperative mode**, not a third new game mode. It can demonstrate how a local recording's transient strengths affect a snake, but mono/stereo recordings do not contain the eight synchronized array channels needed for the live direction estimator.
+
+```bash
+python app.py --multiplayer --audio-file "recording.wav" --replay-azimuth 90
+```
+
+The replay page starts sound and game together, with Play, Pause, and Restart controls. It detects transient candidates, assigns them to one configured direction, and applies the ordinary cooperative grouping/vector rules. Direction is assigned, not measured; the live clap classifier is not used. The default replay reference RMS is 0.12, distinct from the live reference of 0.02.
+
+PCM WAV replay requires NumPy. Compressed formats also require FFmpeg/FFprobe on PATH and browser support; a PCM WAV is the most portable test input. For conversion or numerical analysis:
+
+```bash
+python mp_audio_file.py "recording.m4a" --analyze
+python mp_audio_file.py "recording.m4a" --output replay_plan.json --write-wav recording.wav
+```
+
+Use a single visible replay tab. Silence retains the previous command; the recording's end stops the snake. Obstacles may stop actual movement even when the requested speed is nonzero. After a connection interruption, restart replay to synchronize sound and game. Full replay details and the local API are in [MULTIPLAYER.md](MULTIPLAYER.md).

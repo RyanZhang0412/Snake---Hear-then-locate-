@@ -4,6 +4,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sys
 import threading
 import time
 from urllib.parse import parse_qs, urlsplit
@@ -420,7 +421,15 @@ def handler_for(engine):
 
 
 def main():
+    # Keep the original capture/calibration/game path as the default.  The new
+    # flag delegates all remaining arguments to Boyu's multiplayer runner.
+    if "--multiplayer" in sys.argv[1:]:
+        from multiplayer_app import main as multiplayer_main
+        multiplayer_main([arg for arg in sys.argv[1:] if arg != "--multiplayer"])
+        return
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--multiplayer", action="store_true",
+                        help="open cooperative/keyword modes; use --multiplayer --help for their options")
     parser.add_argument("--live", action="store_true", help="start dual-board capture")
     parser.add_argument("--host", help="ESP32 IP with Wi-Fi and capture already started")
     parser.add_argument("--serial", help="serial override when starting the ESP32")
