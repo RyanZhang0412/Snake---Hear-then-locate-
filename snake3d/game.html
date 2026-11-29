@@ -186,7 +186,7 @@ const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72
 const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
 const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
 let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
-let paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
+let rings = [], paused = true, menuOpen = true, lastT = performance.now(), pops = [], ctrl = {};
 
 async function load() {
   const meta = await (await fetch(LEVEL_DIR + "level3d.json")).json();
@@ -197,6 +197,17 @@ async function load() {
   const xyz = new Float32Array(buf, 0, nPts * 3), lab = new Uint8Array(buf, nPts * 12, nPts);
   ptsVao = vao([[0, xyz, 3], [1, Float32Array.from(lab), 1]]);
   for (const o of meta.objects) ctr.set(G(o.center), o.id * 3);
+  // each object's footprint on the floor (where flying over it eats it): centre + radius, for the gold floor ring
+  const acc = {};
+  for (let n = 0; n < level.foodXY.length; n++) {
+    const v = level.foodXY[n]; if (v < 2) continue;
+    const x = level.origin[0] + (n % level.nx + 0.5) * level.size, y = level.origin[1] + (Math.floor(n / level.nx) + 0.5) * level.size;
+    (acc[v - 1] ||= []).push([x, y]);
+  }
+  rings = Object.entries(acc).map(([idx, pts]) => {
+    const c = [0, 1].map(a => pts.reduce((t, p) => t + p[a], 0) / pts.length);
+    return { idx: +idx, c, r: Math.max(...pts.map(p => Math.hypot(p[0] - c[0], p[1] - c[1]))) + level.size / 2 };
+  });
 }
 
 function restart() {
@@ -372,7 +383,7 @@ function settingsUI() {
     $("cbias").oninput = () => { $("vcbias").textContent = $("cbias").value; };
   }
   if (cfg.input === "audio") $("wsgo").onclick = () => connectAudio($("wsurl").value);
-  $("help").textContent = `The view is fixed: right = right, into the screen = forward, up = up. Glowing objects are food (+5, grow); ` +
+  $("help").textContent = `The view is fixed: right = right, into the screen = forward, up = up. Glowing objects are food (+5, grow): fly over one at any height to eat it; ` +
     `cyan pellets +1 (get your shadow into the ring). Walls stop you and you slide along them. Space pause · R restart · M menu`;
 }
 function startGame() {
@@ -480,6 +491,8 @@ function draw(time) {
     draw1(SPHERE, G([p.pos[0], p.pos[1], 0.012]), [hr, 0.002, hr], [0.3, 0.95, 1.0, 0.16 + 0.06 * Math.sin(time * 3 + p.id)], 0);
     draw1(CUBE, G([p.pos[0], p.pos[1], p.pos[2] / 2]), [0.012, p.pos[2], 0.012], [0.3, 0.95, 1.0, 0.35], 0);
   }
+  for (const g of rings) if (!world.eaten.has(g.idx))   // gold floor ring: fly over it to eat the object
+    draw1(SPHERE, G([g.c[0], g.c[1], 0.014]), [g.r, 0.002, g.r], [1, 0.78, 0.1, 0.13 + 0.05 * Math.sin(time * 3 + g.idx)], 0);
   pops = pops.filter(q => time - q.t < 0.4);
   for (const q of pops) { const k = (time - q.t) / 0.4, rr = pr * (1 + 4 * k); draw1(SPHERE, G(q.pos), [rr, rr, rr], [0.6, 1, 1, 0.5 * (1 - k)], 0); }
   snakes.forEach((s, si) => {
@@ -502,7 +515,7 @@ function draw(time) {
   else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You hit yourself", `${result} · R to restart · M menu`);
   else if (paused) banner("Paused", "Space to resume");
   else if (!snakes.some(s => s.started)) banner(cfg.input === "camera" ? "Point with your index finger to start"
-      : cfg.input === "audio" ? "Waiting for the audio direction" : "Press a direction key to start", "glowing objects are food; touch one to eat it");
+      : cfg.input === "audio" ? "Waiting for the audio direction" : "Press a direction key to start", "glowing objects are food; fly over one to eat it");
   else banner(null);
 }
 function banner(t, sub) {

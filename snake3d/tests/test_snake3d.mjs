@@ -121,3 +121,28 @@ console.log("snake3d tests passed");
   if (!w.events.some(e => e.type === "crash")) throw new Error("no crash event");
   console.log("two-snake crash test passed:", a.alive ? "b" : "a", "crashed");
 }
+
+// objects are eaten by footprint: flying over an object, at any height, eats it
+{
+  const { readFileSync } = await import("node:fs");
+  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
+  const L = new Level(meta, vox);
+  // a free voxel high above some object's footprint
+  let spot = null;
+  for (let n = 0; n < L.foodXY.length && !spot; n++) {
+    if (L.foodXY[n] < 2) continue;
+    const i = n % L.nx, j = Math.floor(n / L.nx);
+    for (let k = L.nz - 2; k > 0 && !spot; k--) {
+      const p = [L.origin[0] + (i + 0.5) * L.size, L.origin[1] + (j + 0.5) * L.size, L.origin[2] + (k + 0.5) * L.size];
+      if (L.at(p) === 0 && L.at([p[0], p[1], p[2] - L.size]) === 0) spot = { p, obj: L.foodXY[n] - 1 };
+    }
+  }
+  if (!spot) throw new Error("no free spot above an object");
+  const w = createWorld(L, { pellets: 0 });
+  addSnake(w, "a", { start: spot.p, dir: [0, 0, 1] });
+  setTarget(w, "a", [0, 0, 1]); step(w, 0.02);
+  if (!w.eaten.has(spot.obj)) throw new Error(`object ${spot.obj} not eaten from above (z=${spot.p[2].toFixed(2)})`);
+  console.log(`footprint test passed: object eaten from z=${spot.p[2].toFixed(2)} m`);
+}
