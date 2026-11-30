@@ -40,6 +40,21 @@
   #cam { position: fixed; right: 14px; bottom: 14px; width: 316px; display: none; padding: 6px; background: linear-gradient(#3a2a21, #21160f);
          border: 3px solid var(--line); border-radius: 10px; box-shadow: inset 0 0 0 2px var(--gold2), 0 6px 14px rgba(0,0,0,.5); }
   #cam canvas { width: 100%; display: block; border-radius: 4px; } #cam video { display: none; }
+  /* live sound localization from the Jetson (audio mode): the same sphere as the Jetson page */
+  #audpanel { position: fixed; right: 14px; bottom: 14px; width: 316px; display: none; padding: 6px; background: linear-gradient(#3a2a21, #21160f);
+              border: 3px solid var(--line); border-radius: 10px; box-shadow: inset 0 0 0 2px var(--gold2), 0 6px 14px rgba(0,0,0,.5); }
+  #audpanel .parch { background: linear-gradient(#f3e8cc, #e4d3ad); border-radius: 6px; padding: 8px 10px; color: #2a1d17; }
+  #audpanel .ah { font-weight: bold; font-size: 15px; display: flex; justify-content: space-between; align-items: baseline; }
+  #audpanel .ah span { font-size: 11px; font-weight: normal; color: #6b5440; }
+  #audsphere { display: block; width: 100%; height: 210px; cursor: grab; }
+  #audpanel .arow { display: flex; justify-content: space-between; font-size: 13px; margin-top: 2px; }
+  #audpanel .arow b { font-size: 16px; }
+  #audpanel .asrc { font-weight: bold; letter-spacing: 1px; font-size: 12px; padding: 1px 8px; border-radius: 9px; background: #8a7a66; color: #fff; }
+  #audpanel .asrc.tracking { background: #2f8a4c; } #audpanel .asrc.uncertain { background: #b8862b; } #audpanel .asrc.offline { background: #a8322a; }
+  #audpanel .ameter { position: relative; height: 8px; margin: 6px 0 2px; background: #cbb895; border-radius: 4px; overflow: hidden; }
+  #audpanel #alev { height: 100%; width: 0; background: linear-gradient(90deg, #2f8a4c, #e3b958, #a8322a); }
+  #audpanel #anoise { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #2a1d17; left: 0; }
+  #audpanel .small { font-size: 12px; color: #6b5440; }
   #help { position: fixed; bottom: 12px; left: 16px; right: 350px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
 
   /* ribbon banner */
@@ -89,6 +104,14 @@
   <div class="right"><button class="stone" id="btn-menu">Menu · M</button><button class="stone" id="btn-restart">Restart · R</button></div></div>
 <div id="settings"></div>
 <div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
+<div id="audpanel"><div class="parch">
+  <div class="ah">Dual-array sound localization <span id="acal"></span></div>
+  <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate"></canvas>
+  <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
+  <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
+  <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
+</div></div>
+<script src="../sphere.js"></script>
 <div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
 <div id="help"></div>
 
@@ -384,9 +407,45 @@ async function startCamera() {
   } catch (e) { if ($("camstat")) $("camstat").textContent = "camera failed: " + e.message; console.error(e); }
 }
 
+// ---------------- live localization panel (audio mode) ----------------
+// Shows what the Jetson actually hears, with the Jetson page's own sphere (../sphere.js, served by app.py).
+// Azimuth is the array convention: 0° = USB-C side = front of the game, clockwise from above.
+let audSphere = null, audLast = { az: null, el: null, t: 0 }, audMark = null;
+function audPanel(on) {
+  $("audpanel").style.display = on ? "block" : "none";
+  if (on && !audSphere && typeof DirectionSphere !== "undefined") audSphere = new DirectionSphere($("audsphere"));
+  if (on && typeof DirectionSphere === "undefined") $("akw").textContent = "sphere.js not found (open the game from the Jetson)";
+}
+function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
+const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
+const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
+function audPanelUpdate(msg) {
+  const now = performance.now();
+  if (msg.type === "status") { $("acal").textContent = msg.calibrated ? "calibrated" : "not calibrated"; return; }
+  const az = Number.isFinite(msg.azimuth_cw_deg) ? msg.azimuth_cw_deg : null;
+  const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
+  if (az !== null || el !== null) audLast = { az, el, t: now };
+  else if (now - audLast.t > 700) audLast = { az: null, el: null, t: audLast.t };   // the tracker expires after ~0.7 s too
+  if (msg.event === "keyword" || msg.event === "coop_clap") {
+    const pl = msg.player || 1;
+    audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: msg.event === "keyword" ? pl : "•",
+                color: msg.event === "keyword" ? css(COLORS["p" + pl] || COLORS.p1) : css(COLORS.team) }] };
+    $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `clap → ${fmtAz(az)}`;
+  }
+  const marks = audMark && now < audMark.until ? audMark.list : [];
+  audSphere?.setDirection({ azimuth: audLast.az, elevation: audLast.el }, marks);
+  $("aaz").textContent = fmtAz(audLast.az); $("ael").textContent = fmtEl(audLast.el);
+  const src = msg.source || (msg.event ? "event" : "");
+  audSource(src ? src.toUpperCase() : "—", src);
+  const pos = db => Math.max(0, Math.min(100, (db + 90) / 70 * 100));   // -90 .. -20 dBFS across the bar
+  if (Number.isFinite(msg.level_dbfs)) { $("alev").style.width = pos(msg.level_dbfs) + "%"; $("adb").textContent = `${msg.level_dbfs.toFixed(0)} dBFS`; }
+  if (Number.isFinite(msg.noise_floor_dbfs)) $("anoise").style.left = pos(msg.noise_floor_dbfs) + "%";
+}
+
 // ---------------- input: audio (AUDIO_API.md; two players add "player": 1 | 2) ----------------
 function audioInput(msg) {
   if (typeof msg === "string") msg = JSON.parse(msg);
+  try { audPanelUpdate(msg); } catch (err) { console.warn("panel", err); }
   if (msg.type === "status" || msg.type === "error") {
     if ($("audstat")) $("audstat").textContent = msg.type === "error"
       ? `error: ${msg.error}`
@@ -416,8 +475,8 @@ function connectAudio(url) {
     try { ws.send(JSON.stringify({ type: "set_mode", players: cfg.players, mp: cfg.mp })); } catch {}
   };
   ws.onmessage = e => { try { audioInput(e.data); } catch (err) { console.warn("bad audio message", e.data); } };
-  ws.onclose = () => { if ($("audstat")) $("audstat").textContent = "disconnected"; };
-  ws.onerror = () => { if ($("audstat")) $("audstat").textContent = "cannot connect to " + url; };
+  ws.onclose = () => { if ($("audstat")) $("audstat").textContent = "disconnected"; audSource("OFFLINE", "offline"); };
+  ws.onerror = () => { if ($("audstat")) $("audstat").textContent = "cannot connect to " + url; audSource("OFFLINE", "offline"); };
 }
 
 // ---------------- input: keyboard ----------------
@@ -460,7 +519,7 @@ function showMenu(on) {
   if (on) { paused = true; menuSync(); }
 }
 function stopInputs() {
-  if (cam) { cam.stop(); cam = null; } $("cam").style.display = "none";
+  if (cam) { cam.stop(); cam = null; } $("cam").style.display = "none"; audPanel(false);
   if (ws) { ws.close(); ws = null; }
   keysDown.clear();
 }
@@ -486,7 +545,7 @@ function settingsUI() {
 function startGame() {
   stopInputs(); showMenu(false); settingsUI(); restart();
   if (cfg.input === "camera") startCamera();
-  if (cfg.input === "audio") connectAudio($("wsurl").value);
+  if (cfg.input === "audio") { audPanel(true); connectAudio($("wsurl").value); }
   const u = new URL(location); u.searchParams.set("players", cfg.players); u.searchParams.set("mp", cfg.mp); u.searchParams.set("input", cfg.input);
   history.replaceState(null, "", u);
 }
