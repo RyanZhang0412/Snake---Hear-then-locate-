@@ -623,7 +623,7 @@ function settingsUI() {
     <div class="mono" id="camstat">starting camera...</div>`;
   else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
     <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button><br>
-    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : 'Say your keyword (P1 "dragon", P2 "rocket") from where you want to go.'}<br>
+    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : 'Say your keyword (P1 "Claude", P2 "Kimi") from where you want to go.'}<br>
     speed <input type="range" id="aspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vaspeed">0.7</span> m/s<br>
     <label><input type="checkbox" id="anysound"> follow any sound (debug)</label><br>
     <label><input type="checkbox" id="usbfacing" ${Q.get("usb") === "screen" ? "" : "checked"}> array USB-C side faces the players</label>

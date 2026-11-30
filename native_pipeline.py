@@ -15,8 +15,19 @@ ROOT = Path(__file__).resolve().parent
 BINARY = ROOT / "native" / "build" / "xvf_core"
 KEYWORD_MODEL = ROOT / "models" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 KEYWORDS = ROOT / "snake_keywords.txt"
-# solo uses "snake"; the Duel roster keywords (multiplayer_config.json) ride on the same recognizer
-WORDS = ["snake", "dragon", "rocket", "banana", "tiger"]
+
+
+def spotter_words(config=ROOT / "multiplayer_config.json"):
+    """solo uses "snake"; the Duel roster keywords (multiplayer_config.json) ride on the same recognizer."""
+    words = ["snake"]
+    try:
+        players = json.loads(Path(config).read_text())["competitive"]["players"]
+        words += [p["keyword"].lower() for p in players if p.get("keyword")]
+    except (OSError, ValueError, KeyError, TypeError):
+        words += ["claude", "kimi", "banana", "tiger"]
+    return list(dict.fromkeys(words))
+
+
 VOSK_MODEL = ROOT / "models" / "vosk-model-small-en-us-0.15"
 
 
@@ -44,7 +55,7 @@ class NativeRunner:
             args.append("--no-denoise")
         # keyword engine: Vosk partial results by default (fastest measured), sherpa-onnx spotter as the fallback
         if VOSK_MODEL.is_dir():
-            args += ["--kws-engine", "vosk", "--vosk-model", str(VOSK_MODEL), "--words", ",".join(WORDS)]
+            args += ["--kws-engine", "vosk", "--vosk-model", str(VOSK_MODEL), "--words", ",".join(spotter_words())]
         elif KEYWORD_MODEL.is_dir() and KEYWORDS.is_file():
             args += ["--kws-engine", "sherpa", "--kws-model", str(KEYWORD_MODEL), "--keywords", str(KEYWORDS)]
         self.closed = threading.Event()

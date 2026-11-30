@@ -311,7 +311,7 @@ With the server already in the appropriate mode:
 ~~~bash
 python mp_demo_sender.py claps p1=.02 p6=.02
 python mp_demo_sender.py claps p1=.03 p6=.01
-python mp_demo_sender.py keyword dragon --azimuth 90 --elevation 0
+python mp_demo_sender.py keyword claude --azimuth 90 --elevation 0
 python mp_demo_sender.py reset
 ~~~
 

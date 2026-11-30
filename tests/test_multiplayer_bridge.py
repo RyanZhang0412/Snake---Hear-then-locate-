@@ -140,7 +140,7 @@ class BridgeTests(unittest.TestCase):
 
     def test_different_keywords_at_same_direction_control_independent_snakes(self):
         self.bridge.set_mode("competitive")
-        for i, word in enumerate(("dragon", "rocket", "banana", "tiger"), 1):
+        for i, word in enumerate(("claude", "kimi", "banana", "tiger"), 1):
             event = self.bridge.demo({"type": "keyword", "keyword": word,
                                       "azimuth": 90, "elevation": 0})
             self.assertEqual(event["snake_id"], f"p{i}")
@@ -149,10 +149,10 @@ class BridgeTests(unittest.TestCase):
 
     def test_keyword_cooldown_is_per_player_and_reset_clears_it(self):
         self.bridge.set_mode("competitive")
-        event = {"type": "keyword", "keyword": "dragon", "azimuth": 0, "elevation": 0}
+        event = {"type": "keyword", "keyword": "claude", "azimuth": 0, "elevation": 0}
         self.assertIsNotNone(self.bridge.demo(event))
         self.assertIsNone(self.bridge.demo(event))
-        self.assertIsNotNone(self.bridge.demo({**event, "keyword": "rocket"}))
+        self.assertIsNotNone(self.bridge.demo({**event, "keyword": "kimi"}))
         self.bridge.reset()
         self.assertIsNotNone(self.bridge.demo(event))
 
@@ -195,7 +195,7 @@ class BridgeTests(unittest.TestCase):
         old = self.bridge.epoch
         self.bridge.reset()
         cursor = self.bridge.cursor
-        self.bridge.receive_keyword({"player_id": "p1", "keyword": "dragon", "confidence": .9,
+        self.bridge.receive_keyword({"player_id": "p1", "keyword": "claude", "confidence": .9,
                                      "direction": {"azimuth": 0, "elevation": 0}}, expected_epoch=old)
         self.assertEqual(self.bridge.cursor, cursor)
 
