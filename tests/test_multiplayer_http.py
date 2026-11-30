@@ -144,7 +144,7 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertNotEqual(initial["epoch"], mode["epoch"])
         cursor = mode["cursor"]
-        for word in ("dragon", "rocket"):
+        for word in ("claude", "kimi"):
             code, _, _ = self.request("/api/mp/demo", {"type": "keyword", "keyword": word,
                                                       "azimuth": 90, "elevation": 0})
             self.assertEqual(code, 200)
