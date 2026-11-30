@@ -323,12 +323,14 @@ async function load() {
 function restart() {
   ids = cfg.players === 1 ? ["p1"] : cfg.mp === "coop" ? ["team"] : ["p1", "p2"];
   world = createWorld(level, { pellets: +(Q.get("pellets") ?? 25), seed: (Date.now() & 0xffff) || 1,
-                               snakeCollision: ids.length > 1 ? "eat" : "ignore" });
+                               snakeCollision: ids.length > 1 ? "eat" : "ignore", wall: "bounce" });
   let starts = [level.meta.start];
   if (ids.length > 1) { try { starts = findStarts(level, ids.length); } catch { starts = ids.map(() => level.meta.start); } }
   ids.forEach((id, i) => addSnake(world, id, { start: starts[i % starts.length], dir: [0, 1, 0] }));
   if (cfg.input === "camera") ids.forEach(id => setSpeed(world, id, camSpeed()));
   if (cfg.input === "audio") ids.forEach(id => setSpeed(world, id, +($("aspeed")?.value || 0.7)));
+  // audio mode: fly straight ahead from the start; a keyword only changes the heading
+  if (cfg.input === "audio" && !menuOpen) ids.forEach(id => setTarget(world, id, world.snakes.get(id).dir));
   ctrl = {}; eatTime.fill(-1); pops = []; paused = menuOpen;
   // solo goal: eat every reachable treasure before the clock runs out; each pellet adds time
   goal = cfg.players === 1 ? { limit: GOAL_TIME, left: GOAL_TIME, used: 0, timeout: false, best: +localStorage.getItem(bestKey()) || null, saved: false } : null;
@@ -554,7 +556,7 @@ function settingsUI() {
     $("wsgo").onclick = () => connectAudio($("wsurl").value);
     $("aspeed").oninput = () => { $("vaspeed").textContent = $("aspeed").value; ids.forEach(id => setSpeed(world, id, +$("aspeed").value)); };
   }
-  $("help").textContent = "Fly over a glowing object to eat it (+5). Cyan pellets +1. Walls stop you. " +
+  $("help").textContent = "Fly over a glowing object to eat it (+5). Cyan pellets +1. Walls bounce you back. " +
     (ids.length === 2 ? "Bite the other snake to take its tail. " : `Eat all treasures before the clock hits 0; pellets add ${PELLET_TIME} s. `) + "Space pause.";
 }
 function startGame() {
