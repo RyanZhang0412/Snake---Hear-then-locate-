@@ -16,6 +16,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
+from acoustic_ws import normalize_player_id, player_number, resolve_mode
 from app import Engine, ROOT, handler_for, start_acoustic_feed
 from localize import Localizer
 from mp_bridge import MultiplayerBridge, load_config
@@ -58,6 +59,7 @@ class MultiplayerEngine(Engine):
         self.mp_audio_context = None
         self.mp_completed_end = None
         self.mp_onset_floor = None
+        self.mp_ws_cursor = self.mp.cursor
         self.replay = None
         if self.monitor is not None:
             self.monitor = _ClapTap(self.monitor, self._clap)
@@ -73,8 +75,116 @@ class MultiplayerEngine(Engine):
         elif mode == "live":
             self.mp_speech_error = "Provide a local Vosk model with --speech-model."
 
+    def _is_mp_active(self):
+        return (time.monotonic() - self.mp_last_poll <= 2.
+                or self.state.get("acoustic_mode") in ("cooperative", "competitive"))
+
+    def _telemetry_only_windows(self):
+        return self.state.get("acoustic_mode") in ("cooperative", "competitive")
+
+    def _flush_mp_to_ws(self):
+        packet = self.mp.read_events(self.mp_ws_cursor)
+        self.mp_ws_cursor = packet["cursor"]
+        if self.acoustic_feed is None:
+            return
+        for ev in packet["events"]:
+            direction = None if ev.get("stop") else {"dir": ev["dir"]}
+            if ev.get("snake_id") == "shared" or packet.get("mode") == "cooperative":
+                contributors = []
+                for item in ev.get("contributors", ()):
+                    entry = dict(item)
+                    pnum = player_number(entry.get("player_id"))
+                    if pnum is not None:
+                        entry["player"] = pnum
+                    contributors.append(entry)
+                self._publish_acoustic(
+                    direction=direction, speed=ev.get("speed"),
+                    event="coop_clap", telemetry_only=False,
+                    extra={
+                        "stop": bool(ev.get("stop")),
+                        "stop_reason": ev.get("stop_reason"),
+                        "contributors": contributors,
+                        "event_source": ev.get("source"),
+                    },
+                )
+            else:
+                snake_id = ev.get("snake_id")
+                pnum = player_number(snake_id)
+                self._publish_acoustic(
+                    direction=direction, speed=ev.get("speed"),
+                    player=pnum if pnum is not None else snake_id,
+                    event="keyword", telemetry_only=False,
+                    extra={
+                        "player_id": snake_id,
+                        "keyword": ev.get("keyword"),
+                        "confidence": ev.get("confidence"),
+                        "stop": bool(ev.get("stop")),
+                        "event_source": ev.get("source"),
+                    },
+                )
+
+    def set_acoustic_mode(self, request):
+        resolved = resolve_mode(request)
+        with self.lock:
+            self.state["acoustic_mode"] = resolved
+        if resolved in ("cooperative", "competitive"):
+            self.mp.set_mode(resolved)
+            self.mp_ws_cursor = self.mp.cursor
+            if resolved == "cooperative" and self.monitor is not None:
+                self.set_audio("trigger_input", "clap")
+        return self.ws_status()
+
+    def ws_status(self):
+        status = super().ws_status()
+        mp = self.mp.snapshot()
+        mode = status["mode"]
+        status.update(
+            players=mp["players"],
+            registered_count=mp["registered_count"],
+            registration=mp["registration"],
+            epoch=mp["epoch"],
+            mp_mode=mp["mode"],
+            mp_status=mp["status"],
+            mp_speech_available=self.mp_speech is not None,
+            needs_registration=(mode == "cooperative" and mp["registered_count"] == 0),
+            keywords={p["id"]: p["keyword"] for p in self.mp.rosters["competitive"]},
+        )
+        return status
+
+    def handle_ws_command(self, request):
+        cmd = str(request.get("type", "")).strip().lower()
+        if cmd == "register":
+            pid, _ = normalize_player_id(request.get("player_id", request.get("player")))
+            if self.state.get("acoustic_mode") != "cooperative" or self.mp.mode != "cooperative":
+                self.set_acoustic_mode("cooperative")
+            if (request.get("action") == "listen"
+                    or ("azimuth" not in request and "azimuth_cw_deg" not in request)):
+                state = self.multiplayer_state()
+                if not state["ready"] or not state["clap_available"]:
+                    raise ValueError("Live clap input is not ready.")
+                self.mp.arm_registration(pid)
+            else:
+                az = request.get("azimuth_cw_deg", request.get("azimuth"))
+                el = request.get("elevation_deg", request.get("elevation", 0.))
+                self.mp.register_manual(pid, az, el)
+            return {**self.ws_status(), "_broadcast": True}
+        if cmd == "reset":
+            self.mp.reset()
+            self.mp_ws_cursor = self.mp.cursor
+            return super().handle_ws_command(request)
+        if cmd == "demo":
+            payload = request.get("payload") if isinstance(request.get("payload"), dict) else {
+                k: v for k, v in request.items() if k != "type"
+            }
+            if "kind" in payload and "type" not in payload:
+                payload = {**payload, "type": payload["kind"]}
+            self.mp.demo(payload)
+            self._flush_mp_to_ws()
+            return {**self.ws_status(), "_broadcast": True}
+        return super().handle_ws_command(request)
+
     def _clap(self, kind, impulse, sample):
-        if time.monotonic() - self.mp_last_poll > 2.:
+        if not self._is_mp_active():
             return
         state = self.mp_frame_state
         if state is None or sample < self.mp_onset_floor:
@@ -133,7 +243,7 @@ class MultiplayerEngine(Engine):
             # Collect every verified onset, including mixtures whose strongest
             # single DOA is ambiguous, before the legacy one-peak publication.
             now = time.monotonic()
-            if now - self.mp_last_poll <= 2.:
+            if self._is_mp_active():
                 self.game_until = now + 2.
         try:
             super().on_window(window)
@@ -144,13 +254,14 @@ class MultiplayerEngine(Engine):
         # All callbacks run before advancing, so transport/compute jitter cannot
         # split two claps in the same 350 ms acquisition interval.
         self.mp.advance_audio(origin + len(audio) - MODEL_TAIL, expected_epoch=state["epoch"])
+        self._flush_mp_to_ws()
         with self.lock:
             available = all(self.state["boards"]) and not self.deadline
             noise = self.noise_spectrum if self.state["denoise"] else None
             offset = self.offset
             context = (state["epoch"], self.tracker, offset, self.state["denoise"])
         voice = (state["mode"] == "competitive" and available and self.mp_speech is not None
-                 and time.monotonic() - self.mp_last_poll <= 2.
+                 and self._is_mp_active()
                  and origin >= self.mp_onset_floor)
         context = context if voice else None
         if self.mp_speech is not None and context != self.mp_speech_context:
@@ -164,6 +275,7 @@ class MultiplayerEngine(Engine):
                 result = self.mp_speech.process(audio, origin, active, estimate, noise)
                 if result is not None:
                     self.mp.receive_keyword(result, expected_epoch=state["epoch"])
+                    self._flush_mp_to_ws()
             except (RuntimeError, ValueError) as exc:
                 self.mp_speech_error = str(exc)
                 self.mp_speech.close()
@@ -275,6 +387,7 @@ def multiplayer_handler_for(engine):
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_cors_headers()
             self.send_header("Content-Security-Policy", policy)
             self.end_headers()
             self.wfile.write(data)
@@ -412,9 +525,15 @@ def multiplayer_handler_for(engine):
                                                 request.get("azimuth"), request.get("elevation", 0.))
                 elif path == "/api/mp/demo":
                     engine.mp.demo(request)
+                    engine._flush_mp_to_ws()
                 else:
                     self.send_error(404)
                     return
+                if path == "/api/mp/mode":
+                    with engine.lock:
+                        engine.state["acoustic_mode"] = engine.mp.mode
+                if engine.acoustic_feed is not None:
+                    engine.acoustic_feed.publish(engine.ws_status(), cache=False)
                 self.send_json(engine.multiplayer_state())
             except (TypeError, ValueError, KeyError) as exc:
                 self.send_json({"error": str(exc)}, 400)

@@ -44,6 +44,41 @@ def _synth_plane_wave(positions, azimuth_deg, elevation_deg, rng, amplitude=2500
     return out
 
 
+def _ws_send_masked_text(sock, payload: dict):
+    body = json.dumps(payload).encode("utf-8")
+    mask = b"\x37\xfa\x21\x3d"
+    n = len(body)
+    if n < 126:
+        head = bytes([0x81, 0x80 | n])
+    else:
+        head = bytes([0x81, 0x80 | 126]) + struct.pack(">H", n)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(body))
+    sock.sendall(head + mask + masked)
+
+
+def _ws_connect(port):
+    key = base64.b64encode(b"0123456789abcdef").decode("ascii")
+    expected_accept = base64.b64encode(
+        hashlib.sha1((key + WS_GUID).encode("ascii")).digest()
+    ).decode("ascii")
+    sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+    sock.settimeout(3)
+    sock.sendall((
+        "GET / HTTP/1.1\r\n"
+        f"Host: 127.0.0.1:{port}\r\n"
+        "Upgrade: websocket\r\n"
+        "Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        "Sec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii"))
+    resp = b""
+    while b"\r\n\r\n" not in resp:
+        resp += sock.recv(1024)
+    assert b"101 Switching Protocols" in resp
+    assert expected_accept.encode("ascii") in resp
+    return sock
+
+
 def _ws_read_frame(sock):
     head = sock.recv(2)
     assert len(head) == 2
@@ -229,6 +264,90 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
                 self.assertTrue(snap["calibration_saved"])
             finally:
                 eng.close_multiplayer()
+
+    def test_cors_and_http_mode_switching(self):
+        opt = Request(self.base + "/api/mode", method="OPTIONS")
+        with urlopen(opt, timeout=3) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+        with urlopen(self.base + "/api/mode", timeout=3) as resp:
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+            status = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(status["mode"], "solo")
+        req = Request(
+            self.base + "/api/mode",
+            data=json.dumps({"players": 2, "mp": "compete"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Array-UI": "local"},
+        )
+        with urlopen(req, timeout=3) as resp:
+            updated = json.loads(resp.read().decode("utf-8"))
+        self.assertEqual(updated["mode"], "competitive")
+        self.assertEqual(self.engine.mp.mode, "competitive")
+
+    def test_bidirectional_ws_mode_register_and_event_forwarding(self):
+        feed = AcousticFeedServer("127.0.0.1", 0).start()
+        self.engine.set_acoustic_feed(feed)
+        try:
+            with _ws_connect(feed.port) as client:
+                # Connect immediately receives initial status frame.
+                op, raw = _ws_read_frame(client)
+                self.assertEqual(op, 0x1)
+                initial = json.loads(raw.decode("utf-8"))
+                self.assertEqual(initial["type"], "status")
+                self.assertEqual(initial["mode"], "solo")
+
+                # Switch to competitive (2P duel) using game.html shorthand.
+                _ws_send_masked_text(client, {"type": "set_mode", "players": 2, "mp": "compete"})
+                _, raw = _ws_read_frame(client)
+                status = json.loads(raw.decode("utf-8"))
+                self.assertEqual(status["type"], "status")
+                self.assertEqual(status["mode"], "competitive")
+                self.assertTrue(self.engine._telemetry_only_windows())
+
+                # Trigger competitive keyword -> forwards player=2 frame over WS.
+                _ws_send_masked_text(client, {
+                    "type": "demo", "kind": "keyword", "keyword": "rocket",
+                    "azimuth": 90, "elevation": 0,
+                })
+                frames = [json.loads(_ws_read_frame(client)[1].decode("utf-8")) for _ in range(2)]
+                acoustic = next(f for f in frames if f.get("type") == "acoustic")
+                self.assertEqual(acoustic["mode"], "competitive")
+                self.assertEqual(acoustic["event"], "keyword")
+                self.assertEqual(acoustic["player"], 2)
+                self.assertEqual(acoustic["keyword"], "rocket")
+                self.assertEqual(acoustic["azimuth_cw_deg"], 90.0)
+
+                # Switch to cooperative, manually register player 1, send demo clap.
+                _ws_send_masked_text(client, {"type": "set_mode", "mode": "coop"})
+                status = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
+                self.assertEqual(status["mode"], "cooperative")
+
+                _ws_send_masked_text(client, {
+                    "type": "register", "player": 1, "azimuth_cw_deg": 15.0, "elevation_deg": 0.0,
+                })
+                reg_status = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
+                self.assertEqual(reg_status["type"], "status")
+                p1 = next(p for p in reg_status["players"] if p["id"] == "p1")
+                self.assertAlmostEqual(p1["azimuth"], 15.0, places=1)
+
+                _ws_send_masked_text(client, {
+                    "type": "demo", "kind": "claps", "players": [{"player_id": "p1", "rms": 0.02}],
+                })
+                frames = [json.loads(_ws_read_frame(client)[1].decode("utf-8")) for _ in range(2)]
+                coop = next(f for f in frames if f.get("type") == "acoustic")
+                self.assertEqual(coop["mode"], "cooperative")
+                self.assertEqual(coop["event"], "coop_clap")
+                self.assertFalse(coop["stop"])
+                self.assertAlmostEqual(coop["azimuth_cw_deg"], 15.0, delta=0.5)
+                self.assertEqual(coop["contributors"][0]["player"], 1)
+
+                # Invalid command returns clean error frame without dropping connection.
+                _ws_send_masked_text(client, {"type": "set_mode", "mode": "bogus"})
+                err = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
+                self.assertEqual(err["type"], "error")
+        finally:
+            self.engine.set_acoustic_feed(None)
+            feed.close()
 
 
 if __name__ == "__main__":

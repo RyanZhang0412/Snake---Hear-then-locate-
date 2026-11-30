@@ -14,7 +14,7 @@ import webbrowser
 
 import numpy as np
 
-from acoustic_ws import AcousticFeedServer, build_acoustic_frame
+from acoustic_ws import AcousticFeedServer, build_acoustic_frame, resolve_mode
 from localize import Localizer, RATE
 from mic_preview import RecentAudio, preview_pair
 from sound_events import ClapMonitor, Yamnet, pcm_levels
@@ -124,26 +124,89 @@ class Engine:
             "keyword_model": KEYWORD_MODEL_NAME if self.speech and keyword_model else None,
             "trigger_input": "speech" if self.speech else "clap", "denoise": True,
             "transport_format": "pcm16", "format_available": False, "format_active": None,
-            "ws_port": None,
+            "acoustic_mode": "solo", "ws_port": None,
         }
 
     def set_acoustic_feed(self, feed):
         with self.lock:
             self.acoustic_feed = feed
             self.state["ws_port"] = feed.port if feed is not None else None
+        if feed is not None:
+            feed.set_callbacks(on_message=self.handle_ws_command, on_connect=self.ws_status)
+
+    def _telemetry_only_windows(self):
+        return False
+
+    def set_acoustic_mode(self, request):
+        resolved = resolve_mode(request)
+        if resolved != "solo":
+            raise ValueError("cooperative/competitive modes require starting with --multiplayer")
+        with self.lock:
+            self.state["acoustic_mode"] = "solo"
+        return self.ws_status()
+
+    def ws_status(self):
+        snap = self.snapshot()
+        return {
+            "type": "status",
+            "mode": snap.get("acoustic_mode", "solo"),
+            "input_mode": snap["mode"],
+            "calibrated": snap["calibration"] == "calibrated",
+            "calibration": snap["calibration"],
+            "offset_samples": snap["offset_samples"],
+            "boards": snap["boards"],
+            "ready": snap["mode"] == "demo" or all(snap["boards"]),
+            "clap_available": snap["clap_available"],
+            "speech_available": snap["speech_available"],
+            "trigger_input": snap["trigger_input"],
+            "sensitivity": snap["sensitivity"],
+            "denoise": snap["denoise"],
+            "ws_port": snap["ws_port"],
+            "status": snap["status"],
+        }
+
+    def handle_ws_command(self, request):
+        cmd = str(request.get("type", "")).strip().lower()
+        if cmd in ("set_mode", "mode", "config") or (not cmd and ("mode" in request or "players" in request)):
+            status = self.set_acoustic_mode(request)
+            return {**status, "_broadcast": True}
+        if cmd == "set_audio":
+            changed = False
+            for field in ("trigger_input", "sensitivity", "denoise", "software_gain_db", "transport_format"):
+                if field in request:
+                    if not self.set_audio(field, request[field]):
+                        raise ValueError(f"invalid audio setting {field}={request[field]!r}")
+                    changed = True
+            return {**self.ws_status(), "changed": changed, "_broadcast": True}
+        if cmd == "calibrate":
+            started = self.start_reference()
+            return {**self.ws_status(), "started": started, "_broadcast": True}
+        if cmd == "reset":
+            with self.lock:
+                self.tracker = DirectionTracker()
+                self.last_direction = 0.
+                self.clap_direction = None
+                self.speech_until = 0.
+            return {**self.ws_status(), "_broadcast": True}
+        if cmd in ("get_state", "status", "ping"):
+            return self.ws_status()
+        raise ValueError(f"unsupported command type: {cmd!r}")
 
     def acoustic_snapshot(self):
-        return build_acoustic_frame(self.snapshot())
+        return build_acoustic_frame(self.snapshot(), telemetry_only=self._telemetry_only_windows())
 
     def _publish_acoustic(self, *, direction=None, candidates=None, player=None,
-                          event=None, speed=None):
+                          event=None, speed=None, telemetry_only=None, extra=None):
         feed = self.acoustic_feed
         if feed is None:
             return
+        if telemetry_only is None:
+            telemetry_only = self._telemetry_only_windows() and direction is None and event is None
         frame = build_acoustic_frame(
             self.snapshot(), direction=direction, candidates=candidates,
-            player=player, event=event, speed=speed)
-        feed.publish(frame)
+            player=player, event=event, speed=speed,
+            telemetry_only=telemetry_only, extra=extra)
+        feed.publish(frame, cache=event is None)
 
     def update(self, **values):
         with self.lock:
@@ -354,7 +417,7 @@ class Engine:
                     self.state["clap_rise_db"] = round(rise, 1)
                     self.clap_until = now + 1.2
                     self.clap_direction = estimate if tracker is self.tracker else None
-                if kind == "confirmed" and estimate is not None:
+                if kind == "confirmed" and estimate is not None and not self._telemetry_only_windows():
                     self._publish_acoustic(
                         direction=estimate, candidates=estimate.get("candidates", []),
                         event="clap")
@@ -403,7 +466,7 @@ class Engine:
                 else:
                     matched = False
                     direction = None
-            if matched and direction is not None:
+            if matched and direction is not None and not self._telemetry_only_windows():
                 self._publish_acoustic(
                     direction=direction, candidates=direction.get("candidates", []),
                     event="speech")
@@ -478,12 +541,18 @@ def handler_for(engine):
             "/ui.js": ("ui.js", "application/javascript; charset=utf-8"),
         }
 
+        def send_cors_headers(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Array-UI")
+
         def send_content(self, data, media, code=200):
             self.send_response(code)
             self.send_header("Content-Type", media)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_cors_headers()
             self.send_header("Content-Security-Policy",
                              "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'")
             self.end_headers()
@@ -492,6 +561,12 @@ def handler_for(engine):
         def send_json(self, value, code=200):
             self.send_content(json.dumps(value).encode(), "application/json", code)
 
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self.send_cors_headers()
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_GET(self):
             url = urlsplit(self.path)
             path = url.path
@@ -499,6 +574,8 @@ def handler_for(engine):
                 self.send_json(engine.snapshot())
             elif path == "/api/acoustic":
                 self.send_json(engine.acoustic_snapshot())
+            elif path == "/api/mode":
+                self.send_json(engine.ws_status())
             elif path == "/api/claps":
                 value = parse_qs(url.query).get("after", [None])[0]
                 try:
@@ -526,6 +603,19 @@ def handler_for(engine):
                     self.send_json({"error": "no recent audio"}, 409)
                 else:
                     self.send_json(clip)
+            elif self.path == "/api/mode":
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                    if not 1 <= size <= 4096:
+                        raise ValueError("invalid request size")
+                    request = json.loads(self.rfile.read(size))
+                    status = engine.set_acoustic_mode(request)
+                except (TypeError, ValueError, json.JSONDecodeError) as exc:
+                    self.send_json({"error": str(exc)}, 400)
+                    return
+                if engine.acoustic_feed is not None:
+                    engine.acoustic_feed.publish(status, cache=False)
+                self.send_json(status)
             elif self.path == "/api/audio-settings":
                 try:
                     size = int(self.headers.get("Content-Length", "0"))
