@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 BINARY = ROOT / "native" / "build" / "xvf_core"
 KEYWORD_MODEL = ROOT / "models" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 KEYWORDS = ROOT / "snake_keywords.txt"
+VOSK_MODEL = ROOT / "models" / "vosk-model-small-en-us-0.15"
 
 
 def native_available():
@@ -39,8 +40,11 @@ class NativeRunner:
             args += ["--offset", f"{offset:.6f}"]
         if not denoise:
             args.append("--no-denoise")
-        if KEYWORD_MODEL.is_dir() and KEYWORDS.is_file():
-            args += ["--kws-model", str(KEYWORD_MODEL), "--keywords", str(KEYWORDS)]
+        # keyword engine: Vosk partial results by default (fastest measured), sherpa-onnx spotter as the fallback
+        if VOSK_MODEL.is_dir():
+            args += ["--kws-engine", "vosk", "--vosk-model", str(VOSK_MODEL), "--words", "snake"]
+        elif KEYWORD_MODEL.is_dir() and KEYWORDS.is_file():
+            args += ["--kws-engine", "sherpa", "--kws-model", str(KEYWORD_MODEL), "--keywords", str(KEYWORDS)]
         self.closed = threading.Event()
         self.process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=None,
                                         text=True, bufsize=1)
