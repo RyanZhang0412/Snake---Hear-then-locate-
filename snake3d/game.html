@@ -8,6 +8,13 @@
           --red: #a8322a; --line: #120c09; --serif: "Kreon", "Palatino Linotype", "Book Antiqua", Palatino, Georgia, serif; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #2a2433 0%, #15121b 55%, #09080b 100%); color: var(--ink); font: 15px/1.35 var(--serif); }
   canvas#cv { display: block; width: 100vw; height: 100vh; }
+  body.side canvas#cv { width: calc(100vw - 340px); }
+  /* right sidebar: settings, camera inset and sound panel stacked, never over the map */
+  #sidebar { position: fixed; top: 55px; right: 0; bottom: 0; width: 340px; box-sizing: border-box; padding: 12px 12px 12px 10px;
+             display: none; flex-direction: column; gap: 12px; overflow-y: auto;
+             background: linear-gradient(90deg, #120c09, #22170f 6%, #1a120d); border-left: 3px solid var(--gold2); }
+  body.side #sidebar { display: flex; }
+  #sidebar > * { position: static !important; width: auto !important; flex-shrink: 0; }
   #vignette { position: fixed; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.65) 100%); }
   button { font: inherit; }
   .outline { text-shadow: 2px 0 0 var(--line), -2px 0 0 var(--line), 0 2px 0 var(--line), 0 -2px 0 var(--line),
@@ -36,7 +43,7 @@
   #settings .h { color: var(--gold); font-weight: bold; font-size: 15px; margin-bottom: 6px; }
   #settings input[type=text] { width: 180px; background: #120d0a; color: var(--ink); border: 2px solid var(--line); border-radius: 5px; padding: 3px 5px; font: inherit; }
   #settings input[type=range] { accent-color: var(--gold); width: 130px; vertical-align: middle; }
-  #settings .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; color: var(--ink); margin-top: 6px; opacity: .85; }
+  #settings .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre-wrap; word-break: break-all; color: var(--ink); margin-top: 6px; opacity: .85; }
   #cam { position: fixed; right: 14px; bottom: 14px; width: 316px; display: none; padding: 6px; background: linear-gradient(#3a2a21, #21160f);
          border: 3px solid var(--line); border-radius: 10px; box-shadow: inset 0 0 0 2px var(--gold2), 0 6px 14px rgba(0,0,0,.5); }
   #cam canvas { width: 100%; display: block; border-radius: 4px; } #cam video { display: none; }
@@ -55,7 +62,7 @@
   #audpanel #alev { height: 100%; width: 0; background: linear-gradient(90deg, #2f8a4c, #e3b958, #a8322a); }
   #audpanel #anoise { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #2a1d17; left: 0; }
   #audpanel .small { font-size: 12px; color: #6b5440; }
-  #help { position: fixed; bottom: 12px; left: 16px; right: 350px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
+  #help { position: fixed; bottom: 12px; left: 16px; right: 356px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
 
   /* ribbon banner */
   #banner { position: fixed; left: 50%; top: 38%; transform: translateX(-50%); display: none; pointer-events: none; text-align: center;
@@ -63,6 +70,7 @@
             clip-path: polygon(0 0, 100% 0, calc(100% - 28px) 50%, 100% 100%, 0 100%, 28px 50%);
             filter: drop-shadow(0 6px 0 var(--line)); }
   #banner.small { top: 64px; min-width: 300px; padding: 8px 50px 10px; } #banner.small .t { font-size: 22px; }
+  body.side #banner { left: calc(50% - 170px); }   /* centred over the map, not the whole window */
   #banner .t { font-size: 34px; font-weight: bold; color: #fff3d6; } #banner .s { font-size: 16px; color: #ffe2b0; margin-top: 2px; }
 
   /* start screen */
@@ -91,6 +99,9 @@
   #menu .how { margin-top: 14px; max-width: 640px; text-align: center; color: var(--ink); font-style: italic; min-height: 42px; }
   #go { margin-top: 10px; flex-shrink: 0; width: 260px; padding: 12px 0 14px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #fff3d6; cursor: pointer;
         background: linear-gradient(#c0463a, #7d2219); border: 3px solid var(--line); border-radius: 12px; box-shadow: inset 0 0 0 2px #e98a6a, 0 6px 0 var(--line); }
+  #resume { margin-top: 10px; width: 220px; padding: 12px 0 14px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #10230f; cursor: pointer;
+            background: linear-gradient(#e8c864, #b8862b); border: 3px solid var(--line); border-radius: 12px; box-shadow: inset 0 0 0 2px #fff0b0, 0 6px 0 var(--line); }
+  #resume:hover { filter: brightness(1.1); }
   #go:hover { filter: brightness(1.12); } #go:active { transform: translateY(3px); box-shadow: inset 0 0 0 2px #e98a6a, 0 3px 0 var(--line); }
   #menu .foot { margin-top: 14px; font-size: 13px; color: var(--muted); } #menu .foot a { color: var(--gold); }
 </style>
@@ -102,6 +113,7 @@
   <div class="plate" id="objplate"><span class="gem"></span>treasures <b id="left">-</b></div>
   <div class="plate" id="timeplate" style="display:none"><span class="glass">⧗</span><b id="clock">3:00</b></div>
   <div class="right"><button class="stone" id="btn-menu">Menu · M</button><button class="stone" id="btn-restart">Restart · R</button></div></div>
+<div id="sidebar">
 <div id="settings"></div>
 <div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
 <div id="audpanel"><div class="parch">
@@ -112,6 +124,7 @@
   <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
 </div></div>
+</div>
 <div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
 <div id="help"></div>
 
@@ -135,7 +148,7 @@
     <button class="cardopt" data-v="keyboard"><span class="name outline">Keyboard</span><span class="art blue">⌨</span><span class="txt">For testing.</span></button>
   </div>
   <div class="how" id="how"></div>
-  <button id="go" class="outline">EMBARK</button>
+  <div style="display:flex; gap:14px"><button id="resume" class="outline" style="display:none">RESUME</button><button id="go" class="outline">EMBARK</button></div>
   <div class="foot">Clap and keyword multiplayer with the mic array: <a href="multiplayer.html">Boyu's page</a> (run <code>python app.py --multiplayer</code>)</div>
 </div>
 
@@ -535,15 +548,20 @@ function menuSync() {
   document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b =>
     b.classList.toggle("on", String(cfg[row.dataset.key]) === b.dataset.v)));
   $("q-mp").style.display = document.querySelector('[data-key="mp"]').style.display = cfg.players === 1 ? "none" : "";
+  $("resume").style.display = canResume() ? "" : "none";
+  $("go").textContent = canResume() ? "NEW GAME" : "EMBARK";
   $("how").textContent = (cfg.players === 2 ? MP[cfg.mp] + "  " : `Goal: eat all ${level?.foodTotal ?? ""} treasures in ${clock(GOAL_TIME)}. Pellets add ${PELLET_TIME} s. Faster clears earn more stars.  `) + HOW[cfg.input](cfg.players);
 }
 document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b => b.onclick = () => {
   cfg[row.dataset.key] = row.dataset.key === "players" ? +b.dataset.v : b.dataset.v; menuSync();
 }));
+let playing = null;   // settings of the run in progress (JSON), so the menu can offer RESUME
+const canResume = () => playing === JSON.stringify(cfg) && world && !world.over;
 function showMenu(on) {
   menuOpen = on; $("menu").style.display = on ? "flex" : "none";
   if (on) { paused = true; menuSync(); }
 }
+function resumeGame() { showMenu(false); paused = false; }
 function stopInputs() {
   if (cam) { cam.stop(); cam = null; } $("cam").style.display = "none"; audPanel(false);
   if (ws) { ws.close(); ws = null; }
@@ -577,19 +595,21 @@ function settingsUI() {
 }
 function startGame() {
   stopInputs(); showMenu(false); settingsUI(); restart();
+  playing = JSON.stringify(cfg); document.body.classList.add("side"); paused = false;
   if (cfg.input === "camera") startCamera();
   if (cfg.input === "audio") { audPanel(true); connectAudio($("wsurl").value); }
   const u = new URL(location); u.searchParams.set("players", cfg.players); u.searchParams.set("mp", cfg.mp); u.searchParams.set("input", cfg.input);
   history.replaceState(null, "", u);
 }
 $("go").onclick = startGame;
-$("btn-menu").onclick = () => showMenu(!menuOpen);
+$("resume").onclick = resumeGame;
+$("btn-menu").onclick = () => menuOpen && canResume() ? resumeGame() : showMenu(!menuOpen);
 $("btn-restart").onclick = () => { restart(); paused = menuOpen; };
 
 addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT") return;
-  if (e.code === "KeyM" || (e.code === "Escape" && !menuOpen)) { showMenu(!menuOpen); return; }
-  if (menuOpen) { if (e.code === "Enter") startGame(); return; }
+  if (e.code === "KeyM" || e.code === "Escape") { if (menuOpen && canResume()) resumeGame(); else if (!menuOpen) showMenu(true); return; }
+  if (menuOpen) { if (e.code === "Enter") canResume() ? resumeGame() : startGame(); return; }
   if (e.code === "KeyR") { restart(); paused = false; }
   else if (e.code === "Space") { paused = !paused; e.preventDefault(); }
   else if (cfg.input === "keyboard" && ["Equal", "NumpadAdd", "Minus", "NumpadSubtract"].includes(e.code)) {
