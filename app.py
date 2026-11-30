@@ -117,8 +117,8 @@ class Engine:
             "calibration": "calibrated" if saved_offset is not None else "ready",
             "offset_samples": round(saved_offset, 3) if saved_offset is not None else None,
             "calibration_saved": saved_offset is not None,
-            "source": "learning", "level_dbfs": None, "noise_floor_dbfs": None, "software_gain_db": 0,
-            "sensitivity": "standard", "clap_available": self.monitor is not None,
+            "source": "learning", "level_dbfs": None, "noise_floor_dbfs": None, "software_gain_db": 12,
+            "sensitivity": "high", "clap_available": self.monitor is not None,
             "clap_count": 0, "transient_count": 0, "clap_kind": None,
             "speech_available": self.speech is not None, "speech_count": 0, "speech_attempts": 0,
             "keyword_model": KEYWORD_MODEL_NAME if self.speech and keyword_model else None,
@@ -135,6 +135,9 @@ class Engine:
             feed.set_callbacks(on_message=self.handle_ws_command, on_connect=self.ws_status)
 
     def _telemetry_only_windows(self):
+        return False
+
+    def _force_clap_monitor(self):
         return False
 
     def set_acoustic_mode(self, request):
@@ -392,9 +395,10 @@ class Engine:
                     self.votes.append(vote)
             offset = self.offset
             tracker = self.tracker
-            voice = self.speech is not None and trigger_input == "speech" and not self.deadline
+            voice = (self.speech is not None and trigger_input == "speech"
+                     and not self.deadline and not self._telemetry_only_windows())
             play = now <= self.game_until and not self.deadline
-        if self.monitor is not None and trigger_input == "clap":
+        if self.monitor is not None and (trigger_input == "clap" or self._force_clap_monitor()):
             # Multiple independently localized onsets can arrive during a display alert.
             events = self.monitor.process(audio, origin, sensitivity, collect_game=play)
             estimates = {}

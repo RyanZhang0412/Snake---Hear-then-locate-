@@ -23,7 +23,7 @@ from mp_bridge import MultiplayerBridge, load_config
 from multiplayer_core import RegisteredClapEstimator
 from multiplayer_speech import KeywordRecognizer, MultiplayerSpeechTrigger
 from sound_events import MODEL_TAIL
-from speech_events import MODEL_NAME
+from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME
 from tracking import SoundActivity
 
 
@@ -43,10 +43,12 @@ class _ClapTap:
 
 
 class MultiplayerEngine(Engine):
-    def __init__(self, mode, model, config, speech_model=None, calibration_path=None):
+    def __init__(self, mode, model, config, speech_model=None, keyword_model=None,
+                 calibration_path=None):
         # The original keyword trigger remains in app.py. New keywords have
         # their own recognizer and do not mutate its global Snake grammar.
-        super().__init__(mode, model, calibration_path=calibration_path)
+        super().__init__(mode, model, speech_model=speech_model,
+                         keyword_model=keyword_model, calibration_path=calibration_path)
         self.mp = MultiplayerBridge(config, mode)
         self.mp_estimator = RegisteredClapEstimator(model.positions, config.get("estimator", {}))
         self.mp_speech = None
@@ -81,6 +83,10 @@ class MultiplayerEngine(Engine):
 
     def _telemetry_only_windows(self):
         return self.state.get("acoustic_mode") in ("cooperative", "competitive")
+
+    def _force_clap_monitor(self):
+        return (self._is_mp_active() and self.mp_frame_state is not None
+                and self.mp_frame_state.get("mode") == "cooperative")
 
     def _flush_mp_to_ws(self):
         packet = self.mp.read_events(self.mp_ws_cursor)
@@ -130,8 +136,6 @@ class MultiplayerEngine(Engine):
         if resolved in ("cooperative", "competitive"):
             self.mp.set_mode(resolved)
             self.mp_ws_cursor = self.mp.cursor
-            if resolved == "cooperative" and self.monitor is not None:
-                self.set_audio("trigger_input", "clap")
         return self.ws_status()
 
     def ws_status(self):
@@ -563,6 +567,7 @@ def main(argv=None):
     parser.add_argument("--config", type=Path, default=ROOT / "multiplayer_config.json")
     parser.add_argument("--mode", choices=("cooperative", "competitive"))
     parser.add_argument("--speech-model", type=Path)
+    parser.add_argument("--keyword-model", type=Path, help="local English sherpa-onnx GigaSpeech keyword model directory")
     parser.add_argument("--audio-file", type=Path, help="replay mono/stereo recorded transients with assigned direction")
     parser.add_argument("--replay-azimuth", type=float, default=90., help="assigned replay direction, degrees clockwise from front")
     parser.add_argument("--replay-elevation", type=float, default=0.)
@@ -595,11 +600,13 @@ def main(argv=None):
     except (OSError, TypeError, ValueError, KeyError, RuntimeError) as exc:
         parser.error(str(exc))
     default_model = ROOT / "models" / MODEL_NAME
+    default_keyword_model = ROOT / "models" / KEYWORD_MODEL_NAME
     speech_model = args.speech_model or (default_model if default_model.is_dir() else None)
+    keyword_model = args.keyword_model or (default_keyword_model if default_keyword_model.is_dir() else None)
     calibration_path = args.calibration or args.array.with_name("calibration.json")
     engine = MultiplayerEngine(
         "live" if args.live else "demo", model, config, speech_model,
-        calibration_path=calibration_path)
+        keyword_model=keyword_model, calibration_path=calibration_path)
     if plan is not None:
         from mp_replay import AudioReplay, compile_controls
         engine.replay = AudioReplay(engine.mp, plan, compile_controls(plan, config), args.audio_file)
