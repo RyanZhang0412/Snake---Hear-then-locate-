@@ -62,6 +62,12 @@
   #audpanel #alev { height: 100%; width: 0; background: linear-gradient(90deg, #2f8a4c, #e3b958, #a8322a); }
   #audpanel #anoise { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #2a1d17; left: 0; }
   #audpanel .small { font-size: 12px; color: #6b5440; }
+  #audpanel .pipe { align-items: center; margin-top: 6px; padding-top: 6px; border-top: 1px solid #cbb895; }
+  #audpanel .pipe button { font: inherit; font-size: 12px; padding: 2px 10px; margin-left: 4px; border: 2px solid #2a1d17; border-radius: 6px;
+                           background: #e4d3ad; color: #2a1d17; cursor: pointer; }
+  #audpanel .pipe button.on { background: #2a1d17; color: #f3e8cc; }
+  #audpanel .pipe button:disabled { opacity: .4; cursor: default; }
+  #audpanel #alat { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #2a1d17; }
   #help { position: fixed; bottom: 12px; left: 16px; right: 356px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
 
   /* ribbon banner */
@@ -126,6 +132,8 @@
   <div class="arow small"><span id="alive">live sound: —</span></div>
   <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
+  <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button></span></div>
+  <div class="arow small"><span id="alat">latency: —</span></div>
 </div></div>
 </div>
 <div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
@@ -461,9 +469,35 @@ function audPanel(on) {
 function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
 const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
+let audKwMs = null;
+function audPipeline(name, available, status) {
+  $("pp-python").classList.toggle("on", name === "python"); $("pp-cpp").classList.toggle("on", name === "cpp");
+  if (available === false) $("pp-cpp").disabled = true;
+  if (status && /switching|stopped/i.test(status)) $("alat").textContent = status;
+}
+function audLatency(msg) {
+  const L = msg.latency; if (!L) return;
+  if (Number.isFinite(L.keyword_ms) && msg.event) audKwMs = L.keyword_ms;
+  const f = v => Number.isFinite(v) ? `${Math.round(v)} ms` : "—";
+  $("alat").textContent = `${msg.pipeline === "cpp" ? "C++" : "Python"}: proc ${f(L.proc_ms)} · audio→out ${f(L.age_ms)} · hop ${f(L.hop_ms)}` +
+    (audKwMs !== null ? ` · keyword ${f(audKwMs)}` : "");
+}
+function setPipeline(name) {
+  if (!ws || ws.readyState !== 1) return;
+  $("alat").textContent = `switching to ${name === "cpp" ? "C++" : "Python"}… (a few seconds)`;
+  ws.send(JSON.stringify({ type: "set_pipeline", pipeline: name }));
+}
+$("pp-python").onclick = () => setPipeline("python");
+$("pp-cpp").onclick = () => setPipeline("cpp");
 function audPanelUpdate(msg) {
   const now = performance.now();
-  if (msg.type === "status") { $("acal").textContent = msg.calibrated ? "calibrated" : "not calibrated"; return; }
+  if (msg.type === "status") {
+    $("acal").textContent = msg.calibrated ? "calibrated" : "not calibrated";
+    if (msg.pipeline) audPipeline(msg.pipeline, msg.native_available, msg.status);
+    return;
+  }
+  if (msg.type === "error") { $("alat").textContent = `error: ${msg.error}`; return; }
+  if (msg.pipeline) { audPipeline(msg.pipeline); audLatency(msg); }
   const az = Number.isFinite(msg.azimuth_cw_deg) ? msg.azimuth_cw_deg : null;
   const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
   // The sphere shows where the last keyword (or registered clap) came from and keeps it until the next one.

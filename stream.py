@@ -393,7 +393,7 @@ def prepare_esp_spi(port, status, cancelled, compact=True):
 
 def receive_spi(link, cancelled, on_window, on_status, on_overflow, requested_format,
                 device="/dev/spidev0.0", speed_hz=8_000_000,
-                handshake_chip="/dev/gpiochip0", handshake_line=105):
+                handshake_chip="/dev/gpiochip0", handshake_line=105, on_arrival=None):
     """Receive XVF1/XVF2/X16B audio packets from ESP32 over Linux spidev + GPIO handshake."""
     import gpiod
     import spidev
@@ -489,6 +489,8 @@ def receive_spi(link, cancelled, on_window, on_status, on_overflow, requested_fo
                         if overflow:
                             on_overflow()
                         if result is not None:
+                            if on_arrival is not None:
+                                on_arrival(now)    # SPI read time of the packet that completed the window
                             on_window(result)
             if now - last_rate >= 2:
                 mbps = round((wire_bytes - rate_bytes) * 8e-6 / (now - last_rate), 3)
