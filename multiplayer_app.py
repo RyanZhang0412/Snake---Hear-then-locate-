@@ -16,7 +16,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
-from app import Engine, ROOT, handler_for
+from app import Engine, ROOT, handler_for, start_acoustic_feed
 from localize import Localizer
 from mp_bridge import MultiplayerBridge, load_config
 from multiplayer_core import RegisteredClapEstimator
@@ -42,10 +42,10 @@ class _ClapTap:
 
 
 class MultiplayerEngine(Engine):
-    def __init__(self, mode, model, config, speech_model=None):
+    def __init__(self, mode, model, config, speech_model=None, calibration_path=None):
         # The original keyword trigger remains in app.py. New keywords have
         # their own recognizer and do not mutate its global Snake grammar.
-        super().__init__(mode, model)
+        super().__init__(mode, model, calibration_path=calibration_path)
         self.mp = MultiplayerBridge(config, mode)
         self.mp_estimator = RegisteredClapEstimator(model.positions, config.get("estimator", {}))
         self.mp_speech = None
@@ -248,7 +248,7 @@ def multiplayer_handler_for(engine):
             # These unchanged original 3D pages contain inline modules/styles.
             # Authorize only their exact trusted file contents, without making
             # the default policy for the calibration/multiplayer pages weaker.
-            original_pages = {"/snake3d/index.html", "/snake3d/hand3d.html"}
+            original_pages = {"/snake3d/index.html", "/snake3d/hand3d.html", "/snake3d/game.html"}
             if urlsplit(self.path).path not in original_pages or "text/html" not in media:
                 return super().send_content(data, media, code)
             allowed = {"script": [], "style": []}
@@ -260,9 +260,14 @@ def multiplayer_handler_for(engine):
                     continue
                 digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode()
                 allowed[kind.lower()].append("'sha256-" + digest + "'")
+            connect_sources = ["'self'", "ws://localhost:*", "ws://127.0.0.1:*"]
+            host_header = (self.headers.get("Host") or "").strip()
+            host_only = host_header.rsplit(":", 1)[0] if ":" in host_header and not host_header.endswith("]") else host_header
+            if host_only and host_only not in ("localhost", "127.0.0.1") and re.fullmatch(r"[A-Za-z0-9.\-\[\]:]+", host_only):
+                connect_sources.append(f"ws://{host_only}:*")
             policy = ("default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
                       "frame-ancestors 'none'; worker-src 'self' blob:; "
-                      "connect-src 'self' ws://localhost:* ws://127.0.0.1:*; "
+                      "connect-src " + " ".join(connect_sources) + "; "
                       "script-src 'self' 'wasm-unsafe-eval' " + " ".join(allowed["script"]) +
                       "; style-src 'self' " + " ".join(allowed["style"]))
             self.send_response(code)
@@ -341,6 +346,12 @@ def multiplayer_handler_for(engine):
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            if url.path in ("/game", "/game/"):
+                self.send_response(302)
+                self.send_header("Location", "/snake3d/game.html")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             if url.path.startswith("/snake3d/"):
                 # Only serve game assets. Source Python, arbitrary filesystem
                 # paths, and dotfiles are outside this route.
@@ -416,8 +427,20 @@ def main(argv=None):
     parser.add_argument("--live", action="store_true", help="use the real dual-board stream")
     parser.add_argument("--host", help="ESP32 IP with capture already started")
     parser.add_argument("--serial", help="serial port to start ESP32 capture")
-    parser.add_argument("--port", type=int, default=8000, help="localhost HTTP port (0 finds a free port)")
+    parser.add_argument("--port", type=int, default=8000, help="HTTP port (0 finds a free port)")
+    parser.add_argument("--bind", default="127.0.0.1", help="HTTP/WS listen address, e.g. 0.0.0.0 for LAN/SSH access")
+    parser.add_argument("--ws-port", type=int, default=None,
+                        help="WebSocket port for real-time acoustic telemetry (default 8765, 0 picks a free port)")
+    parser.add_argument("--no-ws", action="store_true", help="disable the WebSocket acoustic telemetry server")
+    parser.add_argument("--spi", action="store_true", help="receive audio directly from ESP32 over SPI instead of Wi-Fi UDP")
+    parser.add_argument("--spi-device", default="/dev/spidev0.0", help="Linux spidev path for --spi")
+    parser.add_argument("--spi-speed", type=int, default=8_000_000, help="SPI clock frequency in Hz for --spi")
+    parser.add_argument("--spi-gpiochip", default="/dev/gpiochip0", help="Linux gpiochip path for SPI handshake")
+    parser.add_argument("--spi-handshake-line", type=int, default=105, help="GPIO line offset for SPI data-ready handshake (Pin 29 = PQ.05 = 105)")
+    parser.add_argument("--wifi-ssid", help="2.4 GHz Wi-Fi SSID for ESP32 (or set XVF_WIFI_SSID)")
+    parser.add_argument("--wifi-password", help="2.4 GHz Wi-Fi password for ESP32 (or set XVF_WIFI_PASSWORD)")
     parser.add_argument("--array", type=Path, default=ROOT / "array.json")
+    parser.add_argument("--calibration", type=Path, help="saved zero-elevation calibration file; defaults to calibration.json beside --array")
     parser.add_argument("--config", type=Path, default=ROOT / "multiplayer_config.json")
     parser.add_argument("--mode", choices=("cooperative", "competitive"))
     parser.add_argument("--speech-model", type=Path)
@@ -427,14 +450,16 @@ def main(argv=None):
     parser.add_argument("--replay-reference-rms", type=float, default=.12, help="recorded RMS corresponding to 1 m/s before speed clipping")
     parser.add_argument("--no-browser", action="store_true")
     args = parser.parse_args(argv)
-    if (args.host or args.serial) and not args.live:
-        parser.error("--host and --serial require --live")
-    if args.host and args.serial:
-        parser.error("Use either --host or --serial, not both")
+    if (args.host or args.serial or args.spi) and not args.live:
+        parser.error("--host, --serial, and --spi require --live")
+    if args.host and (args.serial or args.spi):
+        parser.error("Cannot combine --host with --serial or --spi")
     if args.audio_file and (args.live or args.mode == "competitive"):
         parser.error("--audio-file is a separate cooperative transient replay; omit --live/competitive")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be from 0 to 65535")
+    if args.ws_port is not None and not 0 <= args.ws_port <= 65535:
+        parser.error("--ws-port must be from 0 to 65535")
     try:
         config = load_config(args.config)
         if args.mode is not None:
@@ -452,23 +477,36 @@ def main(argv=None):
         parser.error(str(exc))
     default_model = ROOT / "models" / MODEL_NAME
     speech_model = args.speech_model or (default_model if default_model.is_dir() else None)
-    engine = MultiplayerEngine("live" if args.live else "demo", model, config, speech_model)
+    calibration_path = args.calibration or args.array.with_name("calibration.json")
+    engine = MultiplayerEngine(
+        "live" if args.live else "demo", model, config, speech_model,
+        calibration_path=calibration_path)
     if plan is not None:
         from mp_replay import AudioReplay, compile_controls
         engine.replay = AudioReplay(engine.mp, plan, compile_controls(plan, config), args.audio_file)
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), multiplayer_handler_for(engine))
+        server = ThreadingHTTPServer((args.bind, args.port), multiplayer_handler_for(engine))
     except OSError as exc:
         engine.close_multiplayer()
         parser.error(f"Cannot open the local server: {exc}. Try --port 0.")
     with server:
+        feed = None
+        try:
+            feed = start_acoustic_feed(args.bind, args.ws_port, server.server_port, disabled=args.no_ws)
+        except OSError as exc:
+            engine.close_multiplayer()
+            parser.error(f"Cannot open WebSocket port: {exc}")
+        engine.set_acoustic_feed(feed)
         worker = None
         if args.live:
             worker = threading.Thread(target=engine.start_live, args=(args,), daemon=True)
             worker.start()
-        url = f"http://127.0.0.1:{server.server_port}/snake3d/multiplayer.html"
+        display_host = "127.0.0.1" if args.bind == "0.0.0.0" else args.bind
+        url = f"http://{display_host}:{server.server_port}/snake3d/multiplayer.html"
+        game_url = f"http://{display_host}:{server.server_port}/snake3d/game.html"
+        ws_note = f" | WS ws://{display_host}:{feed.port}" if feed is not None else ""
         label = "AUDIO REPLAY (assigned direction)" if plan else ("LIVE" if args.live else "DEMO (simulated inputs)")
-        print(f"Open {url} | {label} | Ctrl+C to stop",
+        print(f"Open {url} | Game {game_url}{ws_note} | {label} | Ctrl+C to stop",
               flush=True)
         if not args.no_browser:
             webbrowser.open(url)
@@ -480,6 +518,8 @@ def main(argv=None):
             engine.stop.set()
             if worker is not None:
                 worker.join(timeout=3)
+            if feed is not None:
+                feed.close()
             engine.close_multiplayer()
 
 

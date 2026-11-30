@@ -132,7 +132,39 @@ class Localizer:
                 return middle
         return None
 
-    def direction(self, correlations, phase, offset):
+    def _extract_candidates(self, scores, indices, offset, max_candidates, min_separation_deg):
+        if max_candidates <= 0 or scores.size == 0:
+            return []
+        floor = .75 * self.score_floor
+        if float(scores.max()) < self.score_floor:
+            return []
+        work = scores.astype(float, copy=True)
+        az_grid = self.azimuth.ravel()[indices]
+        el_grid = self.elevation.ravel()[indices]
+        directions = None if offset is None else self.directions[:, indices]
+        cos_sep = float(np.cos(np.deg2rad(min_separation_deg)))
+        found = []
+        for _ in range(max_candidates):
+            peak = int(np.argmax(work))
+            peak_score = float(work[peak])
+            if not np.isfinite(peak_score) or peak_score < floor:
+                break
+            elevation = float(el_grid[peak])
+            azimuth = float(az_grid[peak]) if abs(elevation) < 90 else None
+            found.append({
+                "azimuth": azimuth,
+                "elevation": elevation if offset is not None else None,
+                "score": round(peak_score, 3),
+            })
+            if offset is None:
+                separation = np.abs((az_grid - az_grid[peak] + 180) % 360 - 180)
+                work[separation < min_separation_deg] = -np.inf
+            else:
+                similarities = np.sum(directions * directions[:, peak, None], axis=0)
+                work[similarities >= cos_sep] = -np.inf
+        return found
+
+    def direction(self, correlations, phase, offset, *, max_candidates=4, min_separation_deg=28.):
         if offset is None:
             mask = self.same
             indices = self.elevation.ravel() >= 0
@@ -155,9 +187,12 @@ class Localizer:
             # Give the in-plane and cross-plane evidence equal aggregate weight.
             scores = .5 * strengths[self.same].mean(axis=0) + .5 * strengths[self.cross].mean(axis=0)
         winner = int(np.argmax(scores))
-        result = {"azimuth": None, "elevation": None, "score": round(float(scores[winner]), 3)}
+        result = {"azimuth": None, "elevation": None, "score": round(float(scores[winner]), 3),
+                  "candidates": []}
         if scores[winner] < self.score_floor:
             return result
+        result["candidates"] = self._extract_candidates(
+            scores, indices, offset, max_candidates, min_separation_deg)
         if offset is None:
             candidates = self.azimuth.ravel()[indices]
             separation = np.abs((candidates - candidates[winner] + 180) % 360 - 180)
