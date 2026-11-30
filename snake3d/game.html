@@ -108,6 +108,7 @@
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
   <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate"></canvas>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
+  <div class="arow small"><span id="alive">live sound: —</span></div>
   <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
 </div></div>
@@ -327,6 +328,7 @@ function restart() {
   if (ids.length > 1) { try { starts = findStarts(level, ids.length); } catch { starts = ids.map(() => level.meta.start); } }
   ids.forEach((id, i) => addSnake(world, id, { start: starts[i % starts.length], dir: [0, 1, 0] }));
   if (cfg.input === "camera") ids.forEach(id => setSpeed(world, id, camSpeed()));
+  if (cfg.input === "audio") ids.forEach(id => setSpeed(world, id, +($("aspeed")?.value || 0.7)));
   ctrl = {}; eatTime.fill(-1); pops = []; paused = menuOpen;
   // solo goal: eat every reachable treasure before the clock runs out; each pellet adds time
   goal = cfg.players === 1 ? { limit: GOAL_TIME, left: GOAL_TIME, used: 0, timeout: false, best: +localStorage.getItem(bestKey()) || null, saved: false } : null;
@@ -410,7 +412,7 @@ async function startCamera() {
 // ---------------- live localization panel (audio mode) ----------------
 // Shows what the Jetson actually hears, with the Jetson page's own sphere (../sphere.js, served by app.py).
 // Azimuth is the array convention: 0° = USB-C side = front of the game, clockwise from above.
-let audSphere = null, audLast = { az: null, el: null, t: 0 }, audMark = null;
+let audSphere = null, audKey = { az: null, el: null, t: 0 }, audMark = null;
 function audPanel(on) {
   $("audpanel").style.display = on ? "block" : "none";
   if (on && !audSphere && typeof DirectionSphere !== "undefined") audSphere = new DirectionSphere($("audsphere"));
@@ -424,8 +426,12 @@ function audPanelUpdate(msg) {
   if (msg.type === "status") { $("acal").textContent = msg.calibrated ? "calibrated" : "not calibrated"; return; }
   const az = Number.isFinite(msg.azimuth_cw_deg) ? msg.azimuth_cw_deg : null;
   const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
-  if (az !== null || el !== null) audLast = { az, el, t: now };
-  else if (now - audLast.t > 700) audLast = { az: null, el: null, t: audLast.t };   // the tracker expires after ~0.7 s too
+  // The sphere shows where the last keyword (or registered clap) came from and keeps it until the next one.
+  // Continuous tracking of any sound is only listed as "live sound" underneath.
+  if (msg.event) {
+    audKey = { az, el, t: now };
+    if (msg.event === "speech") $("akw").textContent = `heard "Snake" at ${fmtAz(az)}`;
+  } else $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
   if (msg.event === "keyword" || msg.event === "coop_clap") {
     const pl = msg.player || 1;
     audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: msg.event === "keyword" ? pl : "•",
@@ -433,10 +439,10 @@ function audPanelUpdate(msg) {
     $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `clap → ${fmtAz(az)}`;
   }
   const marks = audMark && now < audMark.until ? audMark.list : [];
-  audSphere?.setDirection({ azimuth: audLast.az, elevation: audLast.el }, marks);
-  $("aaz").textContent = fmtAz(audLast.az); $("ael").textContent = fmtEl(audLast.el);
-  const src = msg.source || (msg.event ? "event" : "");
-  audSource(src ? src.toUpperCase() : "—", src);
+  audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
+  $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
+  if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : "KEYWORD", "tracking");
+  else audSource((msg.source || "—").toUpperCase(), msg.source === "tracking" ? "" : msg.source);
   const pos = db => Math.max(0, Math.min(100, (db + 90) / 70 * 100));   // -90 .. -20 dBFS across the bar
   if (Number.isFinite(msg.level_dbfs)) { $("alev").style.width = pos(msg.level_dbfs) + "%"; $("adb").textContent = `${msg.level_dbfs.toFixed(0)} dBFS`; }
   if (Number.isFinite(msg.noise_floor_dbfs)) $("anoise").style.left = pos(msg.noise_floor_dbfs) + "%";
@@ -462,7 +468,10 @@ function audioInput(msg) {
     v = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];   // 0 deg = right, 90 = forward
   }
   const pid = cfg.players === 2 && String(msg.player ?? 1).replace("p", "") === "2" ? "p2" : "p1";
-  drive(pid, v, Number.isFinite(msg.level) ? msg.level : null);
+  // Steer only on recognized events: "Snake" (solo), a player's keyword (duel) or a registered clap batch (bond).
+  // Continuous frames track any sound in the room; they steer only with "follow any sound" ticked (debugging).
+  const followAny = $("anysound")?.checked;
+  if (msg.event || followAny) drive(pid, v, followAny && !msg.event && Number.isFinite(msg.level) ? msg.level : null);
   if (Number.isFinite(msg.speed)) for (const id of ids) if (id === pid || id === "team") setSpeed(world, id, msg.speed);
   if ($("audstat")) $("audstat").textContent = `${ws && ws.readyState === 1 ? "connected" : "local"}\nlast: ${JSON.stringify(msg).slice(0, 90)}`;
 }
@@ -531,14 +540,20 @@ function settingsUI() {
     <span title="A single camera reads a finger as pointing a bit towards the screen. If the snake drifts forward while you point sideways, raise this.">(?)</span>
     <div class="mono" id="camstat">starting camera...</div>`;
   else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
-    <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button>
+    <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button><br>
+    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : 'Say your keyword (P1 "dragon", P2 "rocket") from where you want to go.'}<br>
+    speed <input type="range" id="aspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vaspeed">0.7</span> m/s<br>
+    <label><input type="checkbox" id="anysound"> follow any sound (debug)</label>
     <div class="mono" id="audstat">not connected</div>`;
   else box.innerHTML = `<div class="h">${mode}</div><br>${HOW.keyboard(cfg.players)}`;
   if (cfg.input === "camera") {
     $("cspeed").oninput = () => { $("vcspeed").textContent = $("cspeed").value; ids.forEach(id => setSpeed(world, id, camSpeed())); };
     $("cbias").oninput = () => { $("vcbias").textContent = $("cbias").value; };
   }
-  if (cfg.input === "audio") $("wsgo").onclick = () => connectAudio($("wsurl").value);
+  if (cfg.input === "audio") {
+    $("wsgo").onclick = () => connectAudio($("wsurl").value);
+    $("aspeed").oninput = () => { $("vaspeed").textContent = $("aspeed").value; ids.forEach(id => setSpeed(world, id, +$("aspeed").value)); };
+  }
   $("help").textContent = "Fly over a glowing object to eat it (+5). Cyan pellets +1. Walls stop you. " +
     (ids.length === 2 ? "Bite the other snake to take its tail. " : `Eat all treasures before the clock hits 0; pellets add ${PELLET_TIME} s. `) + "Space pause.";
 }
@@ -693,8 +708,8 @@ function draw(time) {
   else if (!alive.length) banner(ids.length === 2 ? "Game over" : "You bit yourself", `${result} · R again · M menu`);
   else if (paused) banner("Paused", "Space to resume");
   else if (!snakes.some(s => s.started)) banner(goal ? `Eat all ${level.foodTotal} treasures in ${clock(GOAL_TIME)}`
-      : cfg.input === "camera" ? "Point to begin" : cfg.input === "audio" ? "Listening..." : "Press a direction",
-      goal ? `${cfg.input === "camera" ? "Point" : cfg.input === "audio" ? "Make a sound" : "Press a direction"} to start the clock · pellets add ${PELLET_TIME} s`
+      : cfg.input === "camera" ? "Point to begin" : cfg.input === "audio" ? (cfg.mp === "coop" ? "Clap together to begin" : "Say your keyword to begin") : "Press a direction",
+      goal ? `${cfg.input === "camera" ? "Point" : cfg.input === "audio" ? 'Say "Snake"' : "Press a direction"} to start the clock · pellets add ${PELLET_TIME} s`
            : "fly over the glowing objects to eat them");
   else if (flash && time - flash.t < 1.4) banner(flash.text, "", true);
   else banner(null);
