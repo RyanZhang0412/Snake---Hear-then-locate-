@@ -106,13 +106,12 @@
 <div id="cam"><canvas id="camcv" width="640" height="480"></canvas><video id="camvid" playsinline></video></div>
 <div id="audpanel"><div class="parch">
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
-  <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate"></canvas>
+  <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate, double-click to reset"></canvas>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
   <div class="arow small"><span id="alive">live sound: —</span></div>
   <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
 </div></div>
-<script src="../sphere.js"></script>
 <div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
 <div id="help"></div>
 
@@ -417,8 +416,21 @@ async function startCamera() {
 let audSphere = null, audKey = { az: null, el: null, t: 0 }, audMark = null;
 function audPanel(on) {
   $("audpanel").style.display = on ? "block" : "none";
-  if (on && !audSphere && typeof DirectionSphere !== "undefined") audSphere = new DirectionSphere($("audsphere"));
-  if (on && typeof DirectionSphere === "undefined") $("akw").textContent = "sphere.js not found (open the game from the Jetson)";
+  if (!on || audSphere) return;
+  const make = () => {
+    audSphere = new DirectionSphere($("audsphere"));
+    // face the 0° (USB-C) side towards the person at the screen: 0° at the bottom centre, on the near side
+    audSphere.reset = function () { this.yaw = 0; this.tilt = .38; this.draw(); };
+    audSphere.reset();
+    $("audsphere").ondblclick = () => audSphere.reset();
+  };
+  if (typeof DirectionSphere !== "undefined") return make();
+  // the Jetson page's own renderer (served by app.py next to snake3d/), loaded on demand
+  const sc = document.createElement("script");
+  sc.src = "../sphere.js";
+  sc.onload = make;
+  sc.onerror = () => { $("akw").textContent = "sphere.js not found (open the game from the Jetson)"; };
+  document.head.appendChild(sc);
 }
 function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
