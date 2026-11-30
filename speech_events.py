@@ -70,21 +70,46 @@ class SnakeRecognizer:
         return False
 
 
+# A spoken keyword is short (often one or two windows), so its direction is judged more leniently than the
+# continuous tracker: one usable window is enough, 35 deg / 50 % agreement, and the best-scoring window as a fallback.
+PHRASE_AGREE_DEG = 35
+PHRASE_SHARE = .50
+
+
 def stable_direction(estimates):
-    if len(estimates) < 2:
+    if not estimates:
         return None
     vectors = np.array([unit_vector(estimate) for estimate in estimates])
-    agrees = vectors @ vectors.T >= math.cos(math.radians(25))
+    agrees = vectors @ vectors.T >= math.cos(math.radians(PHRASE_AGREE_DEG))
     votes = agrees.sum(axis=1)
     best = int(votes.argmax())
-    if votes[best] < max(2, .60 * len(vectors)):
-        return None
-    x, y, z = vectors[agrees[best]].mean(axis=0)
+    if votes[best] >= (1 if len(vectors) == 1 else max(2, PHRASE_SHARE * len(vectors))):
+        chosen = agrees[best]
+    else:   # no majority: trust the strongest single window
+        best = int(np.argmax([estimate.get("score") or 0. for estimate in estimates]))
+        chosen = np.arange(len(vectors)) == best
+    x, y, z = vectors[chosen].mean(axis=0)
     elevation = math.degrees(math.atan2(z, math.hypot(x, y)))
     return {
         "azimuth": math.degrees(math.atan2(y, x)) % 360 if abs(elevation) < 88 else None,
         "elevation": elevation if estimates[best]["elevation"] is not None else None,
     }
+
+
+def phrase_estimate(estimate):
+    """A window's direction for the keyword phrase: the accepted estimate, or else its best candidate.
+
+    The localizer drops windows whose winner is weak or has a close rival; during a keyword we still use the
+    top candidate (scored >= 0.75 x the floor by the localizer) instead of losing the window."""
+    if estimate is None:
+        return None
+    if estimate.get("azimuth") is not None or estimate.get("elevation") is not None:
+        return estimate
+    candidates = estimate.get("candidates") or []
+    if not candidates:
+        return None
+    top = candidates[0]
+    return {"azimuth": top.get("azimuth"), "elevation": top.get("elevation"), "score": top.get("score")}
 
 
 def suppress_noise(signal, profile):
@@ -188,8 +213,9 @@ class SpeechTrigger:
                 self.chunks.extend(self.preroll)
                 self.samples = sum(map(len, self.chunks))
             self.quiet = 0
-            if estimate is not None and (estimate["azimuth"] is not None or estimate["elevation"] is not None):
-                self.estimates.append(estimate)
+            usable = phrase_estimate(estimate)
+            if usable is not None and (usable["azimuth"] is not None or usable["elevation"] is not None):
+                self.estimates.append(usable)
         elif not self.chunks:
             self.preroll.append(fresh)
             return result
