@@ -108,6 +108,7 @@ class Engine:
         self.pipeline_lock = threading.Lock()
         self.window_started = self.window_arrival = self.voice_last_active = None
         self.native_latency = {}
+        self.duel_last = {}
         threading.Thread(target=self._stop_capture_on_shutdown, name="capture-shutdown", daemon=True).start()
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
@@ -612,6 +613,12 @@ class Engine:
             self._publish_acoustic()
         elif kind == "event" and message.get("event") == "speech":
             direction = message.get("direction")
+            keyword = message.get("keyword") or "snake"
+            if self.state.get("acoustic_mode") == "competitive":
+                self._native_duel_keyword(keyword, direction, message)
+                return
+            if keyword != "snake":
+                return
             with self.lock:
                 if self.state["trigger_input"] != "speech" or self.deadline:
                     return
@@ -641,6 +648,26 @@ class Engine:
             threading.Thread(target=self._native_fallback, daemon=True).start()
         elif kind == "log":
             print("xvf_core:", message.get("msg"), flush=True)
+
+    def _keyword_players(self):
+        """keyword -> (player_id, player number) for the competitive mode; the plain engine has no roster."""
+        return {}
+
+    def _native_duel_keyword(self, keyword, direction, message):
+        player = self._keyword_players().get(keyword)
+        if player is None or direction is None:
+            return
+        pid, number = player
+        now = time.monotonic()
+        with self.lock:
+            # same 350 ms per-player cooldown the Python router uses
+            if now - self.duel_last.get(pid, -1e9) < .35:
+                return
+            self.duel_last[pid] = now
+            self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
+        self._publish_acoustic(direction=direction, candidates=[], player=number, event="keyword",
+                               telemetry_only=False,
+                               extra={"player_id": pid, "keyword": keyword, "event_source": "native"})
 
     def _native_fallback(self):
         try:
