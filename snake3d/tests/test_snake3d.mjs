@@ -178,3 +178,20 @@ console.log("snake3d tests passed");
     console.log("head-to-head test passed: the longer snake swallowed the shorter one");
   }
 }
+
+// wall "bounce": flying into a wall turns the snake back instead of stopping it, and it does not bite itself
+{
+  const { readFileSync } = await import("node:fs");
+  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
+  const L = new Level(meta, vox);
+  const w = createWorld(L, { pellets: 0, wall: "bounce" });
+  const s = addSnake(w, "a", { dir: [0, 0, 1] }); setTarget(w, "a", [0, 0, 1]);   // straight up into the ceiling
+  let bounced = false, minZ = 1e9, maxZ = -1e9;
+  for (let i = 0; i < 400; i++) { step(w, 0.02); maxZ = Math.max(maxZ, s.head[2]);
+    if (w.events.some(e => e.type === "bounce")) bounced = true; if (bounced) minZ = Math.min(minZ, s.head[2]); }
+  if (!bounced || !s.alive || !(s.dir[2] < 0 || minZ < maxZ - 0.3))
+    throw new Error(`bounce failed: bounced=${bounced} alive=${s.alive} dir=${s.dir.map(x => x.toFixed(2))} maxZ=${maxZ.toFixed(2)} minZ=${minZ.toFixed(2)}`);
+  console.log(`bounce test passed: hit the ceiling at z=${maxZ.toFixed(2)} m, came back down to ${minZ.toFixed(2)} m, alive`);
+}

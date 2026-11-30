@@ -10,6 +10,8 @@ export const DEFAULTS = {
   startLength: 0.6,    // body length, m
   growPerFood: 0.3,    // extra length per eaten object, m
   selfCollision: "die",  // "die" | "ignore"
+  wall: "slide",       // hitting a wall: "slide" along it (stop if stuck) | "bounce" back off it
+  bounceGrace: 1.0,    // s after a bounce during which the snake can't bite itself (it just turned into its own body)
   snakeCollision: "ignore",  // head into another snake's body: "eat" | "die" | "ignore"
   biteCooldown: 0.6,   // s between two bites by the same snake ("eat")
   minLength: 0.25,     // a snake bitten shorter than this is swallowed whole ("eat")
@@ -184,7 +186,21 @@ export function step(world, dt) {
     while (todo > 1e-9) {
       const ds = Math.min(sub, todo); todo -= ds;
       let next = add(s.head, s.dir, ds);
-      if (!free(world, next)) {
+      if (!free(world, next) && o.wall === "bounce") {
+        // reflect every component of the heading that points into the wall; head-on that is a full U-turn
+        const mv = s.dir.map(x => x * ds);
+        let flipped = false;
+        for (let ax = 0; ax < 3; ax++) {
+          const p = s.head.slice(); p[ax] += mv[ax];
+          if (Math.abs(mv[ax]) > 1e-9 && !free(world, p)) { s.dir[ax] = -s.dir[ax]; flipped = true; }
+        }
+        if (!flipped) s.dir = s.dir.map(x => -x);   // a corner or edge only blocked diagonally
+        s.target = s.dir.slice();                   // keep going the new way until the player steers again
+        s.blocked = true; s.bounceUntil = world.time + o.bounceGrace;
+        world.events.push({ type: "bounce", snake: s.id, pos: s.head.slice(), t: world.time });
+        next = add(s.head, s.dir, ds);
+        if (!free(world, next)) break;              // boxed in: wait this substep
+      } else if (!free(world, next)) {
         // slide: drop one axis of the motion at a time and keep the first move that is free
         const mv = s.dir.map(x => x * ds);
         const tries = [0, 1, 2].map(ax => { const m = mv.slice(); m[ax] = 0; return m; })
@@ -227,7 +243,7 @@ export function step(world, dt) {
       if (acc > s.length + 0.5) { s.path.splice(0, i - 1); break; }
     }
     // self collision: body samples further than a few radii back along the body
-    if (o.selfCollision === "die") {
+    if (o.selfCollision === "die" && !(world.time < (s.bounceUntil ?? -1))) {
       const body = bodyPoints(s, o.radius);
       for (let i = 6; i < body.length; i++) {
         if (dist(s.head, body[i]) < o.radius * 1.2) {
