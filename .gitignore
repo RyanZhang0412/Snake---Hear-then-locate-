@@ -21,3 +21,4 @@ sdkconfig.old
 captures/
 recordings/
 models/
+calibration.json

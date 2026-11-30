@@ -3,6 +3,8 @@ import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
+import os
 from pathlib import Path
 import threading
 import time
@@ -15,7 +17,7 @@ from localize import Localizer, RATE
 from mic_preview import RecentAudio, preview_pair
 from sound_events import ClapMonitor, Yamnet, pcm_levels
 from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
-from stream import prepare_esp, receive
+from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
 from tracking import DirectionTracker, SoundActivity
 
 ROOT = Path(__file__).resolve().parent
@@ -23,14 +25,60 @@ WEAK_CLAP_SCORE = .36
 CLAP_MIN_INTERVAL = .075
 
 
+def load_calibration(path):
+    """Return a validated saved cross-board offset in samples, or None."""
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    value = data.get("offset_samples")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    if not math.isfinite(value) or not -15.0 <= value <= 15.0:
+        return None
+    return value
+
+
+def save_calibration(path, offset, gap_cm):
+    """Atomically write the latest verified cross-board offset to disk."""
+    target = Path(path)
+    payload = {
+        "offset_samples": round(float(offset), 6),
+        "gap_cm": float(gap_cm),
+        "saved_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    }
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError as exc:
+        print(f"Warning: could not save calibration to {target}: {exc}", flush=True)
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+
+
 class Engine:
-    def __init__(self, mode, model, speech_model=None, keyword_model=None):
+    def __init__(self, mode, model, speech_model=None, keyword_model=None, calibration_path=None):
         self.model = model
         self.mode = mode
+        self.calibration_path = Path(calibration_path) if calibration_path is not None else None
+        saved_offset = load_calibration(self.calibration_path) if mode == "live" and self.calibration_path is not None else None
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.last_direction = 0.
-        self.offset = None
+        self.offset = saved_offset
+        self.previous_offset = None
+        self.previous_calibration_saved = False
         self.deadline = 0.
         self.votes = []
         self.activity = SoundActivity()
@@ -62,7 +110,10 @@ class Engine:
         self.state = {
             "mode": mode, "azimuth": None, "elevation": None, "score": None,
             "boards": [False, False], "gaps": 0, "skips": 0, "windows": 0,
-            "gap_cm": model.gap_cm, "status": "正在启动双板", "calibration": "ready",
+            "gap_cm": model.gap_cm, "status": "正在启动双板",
+            "calibration": "calibrated" if saved_offset is not None else "ready",
+            "offset_samples": round(saved_offset, 3) if saved_offset is not None else None,
+            "calibration_saved": saved_offset is not None,
             "source": "learning", "level_dbfs": None, "noise_floor_dbfs": None, "software_gain_db": 0,
             "sensitivity": "standard", "clap_available": self.monitor is not None,
             "clap_count": 0, "transient_count": 0, "clap_kind": None,
@@ -169,6 +220,8 @@ class Engine:
                     or self.deadline or self.activity.floor is None
                     or len(self.model.calibration_pairs) < 3):
                 return False
+            self.previous_offset = self.offset
+            self.previous_calibration_saved = bool(self.state.get("calibration_saved", False))
             self.deadline = time.monotonic() + 5
             self.votes = []
             self.offset = None
@@ -176,7 +229,7 @@ class Engine:
             self.tracker = DirectionTracker()
             self.clap_direction = None
             self.speech_until = 0.
-            self.state.update(calibration="sampling", offset_samples=None)
+            self.state.update(calibration="sampling", offset_samples=None, calibration_saved=False)
             return True
 
     def finish_reference(self):
@@ -186,12 +239,23 @@ class Engine:
             support = [v for v in self.votes if abs(v - median) <= .22]
             if len(support) >= max(6, .72 * len(self.votes)):
                 self.offset = float(np.median(support))
+                self.previous_offset = None
+                self.previous_calibration_saved = False
                 self.state["calibration"] = "calibrated"
                 self.state["offset_samples"] = round(self.offset, 3)
+                self.state["calibration_saved"] = False
                 self.tracker = DirectionTracker()
                 self.last_direction = 0.
                 self.votes = []
+                if self.calibration_path is not None:
+                    save_calibration(self.calibration_path, self.offset, self.model.gap_cm)
                 return
+        if self.previous_offset is not None:
+            self.offset = self.previous_offset
+            self.state["offset_samples"] = round(self.offset, 3)
+            self.state["calibration_saved"] = self.previous_calibration_saved
+        self.previous_offset = None
+        self.previous_calibration_saved = False
         self.state["calibration"] = "retry"
 
     def on_window(self, window):
@@ -310,9 +374,11 @@ class Engine:
     def reset_reference(self):
         with self.lock:
             self.offset = None
+            self.previous_offset = None
+            self.previous_calibration_saved = False
             self.deadline = 0.
             self.votes = []
-            self.state.update(calibration="ready", offset_samples=None)
+            self.state.update(calibration="ready", offset_samples=None, calibration_saved=False)
             self.tracker = DirectionTracker()
             self.last_direction = 0.
             self.clap_direction = None
@@ -321,9 +387,28 @@ class Engine:
     def start_live(self, args):
         link = None
         try:
+            if getattr(args, "spi", False):
+                link = prepare_esp_spi(
+                    args.serial, lambda status: self.update(status=status), self.stop,
+                    compact=self.state["transport_format"] == "pcm16",
+                )
+                self.update(status="等待 ESP32 SPI 音频")
+                receive_spi(
+                    link, self.stop, self.on_window, self.signal_status, self.reset_reference,
+                    lambda: self.state["transport_format"],
+                    device=getattr(args, "spi_device", "/dev/spidev0.0"),
+                    speed_hz=getattr(args, "spi_speed", 8_000_000),
+                    handshake_chip=getattr(args, "spi_gpiochip", "/dev/gpiochip0"),
+                    handshake_line=getattr(args, "spi_handshake_line", 105),
+                )
+                return
             host = args.host
             if host is None:
-                link, host = prepare_esp(args.serial, lambda status: self.update(status=status), self.stop)
+                link, host = prepare_esp(
+                    args.serial, lambda status: self.update(status=status), self.stop,
+                    wifi_ssid=getattr(args, "wifi_ssid", None),
+                    wifi_password=getattr(args, "wifi_password", None),
+                )
             self.update(status="等待 ESP32 音频")
             receive(host, self.stop, self.on_window, self.signal_status, self.reset_reference,
                     lambda: self.state["transport_format"])
@@ -424,30 +509,42 @@ def main():
     parser.add_argument("--live", action="store_true", help="start dual-board capture")
     parser.add_argument("--host", help="ESP32 IP with Wi-Fi and capture already started")
     parser.add_argument("--serial", help="serial override when starting the ESP32")
-    parser.add_argument("--port", type=int, default=0, help="localhost HTTP port; default finds a free port")
+    parser.add_argument("--port", type=int, default=0, help="HTTP port; default finds a free port")
+    parser.add_argument("--bind", default="127.0.0.1", help="HTTP listen address, e.g. 0.0.0.0 for LAN/SSH access")
+    parser.add_argument("--spi", action="store_true", help="receive audio directly from ESP32 over SPI instead of Wi-Fi UDP")
+    parser.add_argument("--spi-device", default="/dev/spidev0.0", help="Linux spidev path for --spi")
+    parser.add_argument("--spi-speed", type=int, default=8_000_000, help="SPI clock frequency in Hz for --spi")
+    parser.add_argument("--spi-gpiochip", default="/dev/gpiochip0", help="Linux gpiochip path for SPI handshake")
+    parser.add_argument("--spi-handshake-line", type=int, default=105, help="GPIO line offset for SPI data-ready handshake (Pin 29 = PQ.05 = 105)")
+    parser.add_argument("--wifi-ssid", help="2.4 GHz Wi-Fi SSID for ESP32 (or set XVF_WIFI_SSID)")
+    parser.add_argument("--wifi-password", help="2.4 GHz Wi-Fi password for ESP32 (or set XVF_WIFI_PASSWORD)")
     parser.add_argument("--array", type=Path, default=ROOT / "array.json", help="microphone geometry file")
+    parser.add_argument("--calibration", type=Path, help="saved zero-elevation calibration file; defaults to calibration.json beside --array")
     parser.add_argument("--speech-model", type=Path, help="local Vosk English model directory")
     parser.add_argument("--keyword-model", type=Path, help="local English sherpa-onnx GigaSpeech keyword model directory")
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--game", action="store_true", help="open the Snake page directly")
     args = parser.parse_args()
-    if (args.host or args.serial) and not args.live:
-        parser.error("--host and --serial require --live")
-    if args.host and args.serial:
-        parser.error("Specify an ESP32 IP or serial port, not both")
+    if (args.host or args.serial or args.spi) and not args.live:
+        parser.error("--host, --serial, and --spi require --live")
+    if args.host and (args.serial or args.spi):
+        parser.error("Cannot combine --host with --serial or --spi")
     mode = "live" if args.live else "demo"
     speech_model = ROOT / "models" / MODEL_NAME
     keyword_model = ROOT / "models" / KEYWORD_MODEL_NAME
+    calibration_path = args.calibration or args.array.with_name("calibration.json")
     engine = Engine(mode, Localizer(args.array), args.speech_model or (speech_model if speech_model.is_dir() else None),
-                    args.keyword_model or (keyword_model if keyword_model.is_dir() else None))
+                    args.keyword_model or (keyword_model if keyword_model.is_dir() else None),
+                    calibration_path=calibration_path)
     if args.game:
         engine.set_audio("trigger_input", "clap")
-    with ThreadingHTTPServer(("127.0.0.1", args.port), handler_for(engine)) as server:
+    with ThreadingHTTPServer((args.bind, args.port), handler_for(engine)) as server:
         worker = None
         if args.live:
             worker = threading.Thread(target=engine.start_live, args=(args,), daemon=True)
             worker.start()
-        url = f"http://127.0.0.1:{server.server_port}/" + ("snake" if args.game else "")
+        display_host = "127.0.0.1" if args.bind == "0.0.0.0" else args.bind
+        url = f"http://{display_host}:{server.server_port}/" + ("snake" if args.game else "")
         print(f"Open {url}   |   Ctrl+C to stop", flush=True)
         if not args.no_browser:
             webbrowser.open(url)

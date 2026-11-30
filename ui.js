@@ -319,12 +319,18 @@ const serviceMessages = {
     "双板接收中": "Receiving audio from both boards",
     "正在等待两块板的数据": "Waiting for data from both boards",
     "等待 ESP32 音频": "Waiting for ESP32 audio",
+    "等待 ESP32 SPI 音频": "Waiting for ESP32 SPI audio",
+    "ESP32 SPI 音频模式启用失败，请确认已刷入 SPI 固件": "Could not enable ESP32 SPI audio mode. Check that SPI firmware is flashed.",
     "正在检查 ESP32 和两块麦克风板": "Checking the ESP32 and both microphone boards",
     "正在连接 Wi-Fi": "Connecting to Wi-Fi",
     "请接上 ESP32 的 USB，或用 --serial COM14 指定端口": "Connect the ESP32 by USB or specify its port with --serial COM14.",
+    "请接上 ESP32 的 USB，或用 --serial /dev/ttyUSB0 指定端口": "Connect the ESP32 by USB or specify its port with --serial /dev/ttyUSB0.",
     "ESP32 未读到两块板的预期固件版本，请确认 USB 与 A/B 接线": "The ESP32 could not verify both firmware versions. Check USB and the A/B wiring.",
     "麦克风路由设置失败": "Microphone routing failed.",
     "ESP32 未连接到 Windows 当前的 Wi-Fi": "The ESP32 could not join the current Windows Wi-Fi network.",
+    "ESP32 未连接到目标 Wi-Fi，请确认 SSID/密码且为 2.4 GHz 网络": "The ESP32 could not join the target Wi-Fi network. Check the SSID/password and ensure it is 2.4 GHz.",
+    "Linux 主机未连接 Wi-Fi，请通过 --wifi-ssid / --wifi-password 或环境变量 XVF_WIFI_SSID / XVF_WIFI_PASSWORD 提供供 ESP32 连接的 2.4 GHz Wi-Fi": "No active Linux Wi-Fi connection found. Pass --wifi-ssid / --wifi-password or set XVF_WIFI_SSID / XVF_WIFI_PASSWORD (2.4 GHz).",
+    "请通过 --wifi-ssid / --wifi-password 提供供 ESP32 连接的 2.4 GHz Wi-Fi": "Provide a 2.4 GHz Wi-Fi network via --wifi-ssid / --wifi-password.",
     "I²S 没有持续收帧，请检查 BCLK/LRCK": "I²S frames stopped. Check BCLK and LRCK."
 };
 
@@ -352,7 +358,8 @@ async function refresh() {
         }
         renderSound(state);
         get("calibrate").disabled = !state.boards.every(Boolean) || state.source === "learning" || state.calibration === "sampling";
-        setLabel("calibrate", ...(state.calibration === "calibrated"
+        const hasSavedOffset = state.offset_samples != null;
+        setLabel("calibrate", ...(state.calibration === "calibrated" || (state.calibration === "retry" && hasSavedOffset)
             ? ["Recalibrate zero elevation", "重新校准俯仰零点"] : ["Calibrate zero elevation", "校准俯仰零点"]));
         const tracking = {
             learning: ["Measuring background noise. Keep quiet for one second.", "正在测背景声，请先安静一秒。"],
@@ -364,8 +371,12 @@ async function refresh() {
         const calibration = {
             ready: ["Place the sound source halfway between the boards. Click Calibrate and make a steady sound for about 5 seconds.", "让声源位于两板中间高度，点击后持续发声约 5 秒。"],
             sampling: ["Calibrating. Keep the source at the same height and continue making sound.", "正在校准，请保持声源高度并继续发声。"],
-            calibrated: ["Calibrated. Make a sound above and below the array to check the elevation sign.", "校准完成。可从上方和下方发声，检查俯仰角正负。"],
-            retry: ["Calibration needs a steadier sound. Speak continuously halfway between the boards and try again.", "校准未收到足够稳定的声音。请在中间高度用清楚的连续人声重试。"]
+            calibrated: state.calibration_saved && hasSavedOffset
+                ? [`Using last saved calibration (${state.offset_samples} samples). Click Recalibrate anytime if elevation looks off.`, `已沿用上次校准结果（偏移 ${state.offset_samples} 采样点）。如俯仰角有偏差，可随时点击重新校准。`]
+                : ["Calibrated. Make a sound above and below the array to check the elevation sign.", "校准完成。可从上方和下方发声，检查俯仰角正负。"],
+            retry: hasSavedOffset
+                ? [`Recalibration did not lock — kept previous calibration (${state.offset_samples} samples). Try again if needed.`, `本次重新校准未锁定，已保留上次校准结果（偏移 ${state.offset_samples} 采样点），需要时可重试。`]
+                : ["Calibration needs a steadier sound. Speak continuously halfway between the boards and try again.", "校准未收到足够稳定的声音。请在中间高度用清楚的连续人声重试。"]
         }[state.calibration];
         setLabel("calibration-note", ...(calibration ?? ["", ""]));
         if (state.trigger_input === "speech") {

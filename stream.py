@@ -1,10 +1,15 @@
 """Receive the existing XVF1/XVF2 UDP wire format and screen common windows."""
 from collections import deque
+import os
+import queue
 import re
 import socket
 import struct
+import subprocess
 import sys
+import threading
 import time
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +18,8 @@ from localize import SLOT_HOP, SLOT_WINDOW, unpack_window
 
 HEADER = struct.Struct("<4sIQHHQI")
 UDP_PORT = 54322
+SPI_FRAME_BYTES = 1280
+SPI_HEADER = struct.Struct("<4sHHI")
 
 
 def packet_fields(packet):
@@ -128,16 +135,69 @@ class CommonWindows:
         return (np.column_stack((a[0], b[0])), (b[1] - a[1]) / 3, origin), overflow
 
 
-def prepare_esp(port, status, cancelled):
-    """Run the same COM/Wi-Fi startup used in the Windows captures."""
+def linux_wifi_credentials():
+    """Read the active NetworkManager Wi-Fi SSID and PSK on Linux."""
+    try:
+        active = subprocess.run(
+            ["nmcli", "-t", "-f", "ACTIVE,TYPE,NAME", "connection", "show", "--active"],
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("无法通过 nmcli 读取当前 Wi-Fi") from exc
+    connection = None
+    for line in active.stdout.splitlines():
+        parts = line.split(":", 2)
+        if len(parts) == 3 and parts[0] == "yes" and parts[1] == "802-11-wireless" and parts[2]:
+            connection = parts[2]
+            break
+    if not connection:
+        raise RuntimeError("Linux 当前未连接 Wi-Fi")
+    try:
+        details = subprocess.run(
+            ["nmcli", "-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk",
+             "connection", "show", connection],
+            check=True, capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("无法读取当前 Wi-Fi 凭据") from exc
+    lines = details.stdout.splitlines()
+    ssid = lines[0].strip() if lines else ""
+    key = lines[1] if len(lines) > 1 else ""
+    if not ssid:
+        raise RuntimeError("Linux 当前未连接有效 Wi-Fi SSID")
+    return ssid, key
+
+
+def wifi_credentials(ssid=None, password=None):
+    """Resolve Wi-Fi credentials from CLI/env overrides or the host OS."""
+    explicit_ssid = ssid if ssid else os.environ.get("XVF_WIFI_SSID")
+    if explicit_ssid:
+        key = password if password is not None else os.environ.get("XVF_WIFI_PASSWORD", "")
+        return explicit_ssid, key
+    if sys.platform == "win32":
+        from windows_wifi import connected_credentials
+        return connected_credentials()
+    if sys.platform.startswith("linux"):
+        try:
+            return linux_wifi_credentials()
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "Linux 主机未连接 Wi-Fi，请通过 --wifi-ssid / --wifi-password 或环境变量 "
+                "XVF_WIFI_SSID / XVF_WIFI_PASSWORD 提供供 ESP32 连接的 2.4 GHz Wi-Fi"
+            ) from exc
+    raise RuntimeError("请通过 --wifi-ssid / --wifi-password 提供供 ESP32 连接的 2.4 GHz Wi-Fi")
+
+
+def prepare_esp(port, status, cancelled, wifi_ssid=None, wifi_password=None):
+    """Run the same serial/Wi-Fi startup used in the captures across Windows and Linux."""
     import serial
     from serial.tools import list_ports
-    from windows_wifi import connected_credentials
 
     if port is None:
         ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x1a86, 0x7523)]
         if len(ports) != 1:
-            raise RuntimeError("请接上 ESP32 的 USB，或用 --serial COM14 指定端口")
+            hint = "--serial COM14" if sys.platform == "win32" else "--serial /dev/ttyUSB0"
+            raise RuntimeError(f"请接上 ESP32 的 USB，或用 {hint} 指定端口")
         port = ports[0]
     status("正在检查 ESP32 和两块麦克风板")
     link = serial.Serial(port=None, baudrate=115200, timeout=.1)
@@ -168,14 +228,15 @@ def prepare_esp(port, status, cancelled):
         if not all(f"CONTROL board {i} result: ESP_OK" in control for i in range(2)):
             raise RuntimeError("麦克风路由设置失败")
         status("正在连接 Wi-Fi")
-        ssid, key = connected_credentials()
+        ssid, key = wifi_credentials(wifi_ssid, wifi_password)
         try:
-            wifi = command("WIFI " + ssid.encode().hex() + " " + key.encode().hex(), 12)
+            encoded_key = key.encode().hex() if key else "-"
+            wifi = command("WIFI " + ssid.encode().hex() + " " + encoded_key, 12)
         finally:
             del ssid, key
         match = re.search(r"Station IP: ([0-9.]+)", wifi)
         if match is None:
-            raise RuntimeError("ESP32 未连接到 Windows 当前的 Wi-Fi")
+            raise RuntimeError("ESP32 未连接到目标 Wi-Fi，请确认 SSID/密码且为 2.4 GHz 网络")
         start = command("START", 1.5)
         state = command("STATUS", .5)
         counts = [int(v) for v in re.findall(r"Board [01] frames=(\d+)", state)]
@@ -258,3 +319,193 @@ def receive(host, cancelled, on_window, on_status, on_overflow, requested_format
                     last_counters = now
         finally:
             sock.sendto(b"STOP", address)
+
+
+def parse_spi_frame(frame):
+    """Validate a fixed 1280-byte XS01 SPI frame and return (spi_seq, payload)."""
+    view = memoryview(frame)
+    if len(view) != SPI_FRAME_BYTES:
+        raise ValueError("wrong SPI frame size")
+    magic, payload_len, spi_seq, expected_crc = SPI_HEADER.unpack_from(view, 0)
+    if magic != b"XS01" or not 1 <= payload_len <= SPI_FRAME_BYTES - SPI_HEADER.size:
+        raise ValueError("invalid SPI frame header")
+    payload = view[SPI_HEADER.size:SPI_HEADER.size + payload_len]
+    actual_crc = zlib.crc32(payload, zlib.crc32(view[:8])) & 0xffffffff
+    if actual_crc != expected_crc:
+        raise ValueError("SPI frame CRC mismatch")
+    return spi_seq, bytes(payload)
+
+
+def _open_esp_serial(port):
+    import serial
+    from serial.tools import list_ports
+
+    if port is None:
+        ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x1a86, 0x7523)]
+        if len(ports) != 1:
+            hint = "--serial COM14" if sys.platform == "win32" else "--serial /dev/ttyUSB0"
+            raise RuntimeError(f"请接上 ESP32 的 USB，或用 {hint} 指定端口")
+        port = ports[0]
+    link = serial.Serial(port=None, baudrate=115200, timeout=.1)
+    link.port, link.dtr, link.rts = port, False, False
+    link.open()
+    return link
+
+
+def prepare_esp_spi(port, status, cancelled, compact=True):
+    """Initialize both XVF3800 boards and enable SPI Slave audio without Wi-Fi."""
+    status("正在检查 ESP32 和两块麦克风板")
+    link = _open_esp_serial(port)
+
+    def command(line, seconds):
+        link.write(("\n" + line + "\n").encode())
+        end = time.monotonic() + seconds
+        data = bytearray()
+        while time.monotonic() < end and not cancelled.is_set():
+            data.extend(link.read(4096))
+        if cancelled.is_set():
+            raise InterruptedError()
+        return data.decode(errors="replace")
+
+    try:
+        link.rts = True
+        time.sleep(.15)
+        link.rts = False
+        if cancelled.wait(2):
+            raise InterruptedError()
+        link.reset_input_buffer()
+        diagnostic = command("DIAG", 1.3)
+        if any(x not in diagnostic for x in ("Board 0 firmware 1.0.9", "Board 1 firmware 3.2.1")):
+            raise RuntimeError("ESP32 未读到两块板的预期固件版本，请确认 USB 与 A/B 接线")
+        control = command("CONTROL", 2)
+        if not all(f"CONTROL board {i} result: ESP_OK" in control for i in range(2)):
+            raise RuntimeError("麦克风路由设置失败")
+        start = command("START", 1.5)
+        state = command("STATUS", .5)
+        counts = [int(v) for v in re.findall(r"Board [01] frames=(\d+)", state)]
+        if "START result: ESP_OK" not in start or len(counts) != 2 or min(counts) < 10000:
+            raise RuntimeError("I²S 没有持续收帧，请检查 BCLK/LRCK")
+        return link
+    except BaseException:
+        link.close()
+        raise
+
+
+def receive_spi(link, cancelled, on_window, on_status, on_overflow, requested_format,
+                device="/dev/spidev0.0", speed_hz=8_000_000,
+                handshake_chip="/dev/gpiochip0", handshake_line=105):
+    """Receive XVF1/XVF2/X16B audio packets from ESP32 over Linux spidev + GPIO handshake."""
+    import gpiod
+    import spidev
+
+    match = re.fullmatch(r"/dev/spidev(\d+)\.(\d+)", str(device))
+    if match is None:
+        raise ValueError(f"Invalid spidev device path: {device}")
+    bus, cs = int(match[1]), int(match[2])
+
+    spi = spidev.SpiDev()
+    spi.open(bus, cs)
+    spi.max_speed_hz = int(speed_hz)
+    spi.mode = 0
+    spi.bits_per_word = 8
+
+    chip = gpiod.Chip(handshake_chip)
+    line = chip.get_line(int(handshake_line))
+    line.request(consumer="xvf-spi", type=gpiod.LINE_REQ_EV_RISING_EDGE)
+
+    requested = requested_format()
+    active = requested
+    wire_bytes = frames = received = missing = crc_errors = queue_drops = 0
+    prev_seq = [None, None]
+    last_rate = time.monotonic()
+    rate_bytes = 0
+    mbps = None
+    windows = CommonWindows()
+    last_packet = [0., 0.]
+    last_counters = 0.
+    raw_queue = queue.Queue(maxsize=1024)
+    reader_error = []
+
+    def spi_reader():
+        nonlocal queue_drops
+        try:
+            while not cancelled.is_set():
+                if line.get_value() != 1:
+                    if line.event_wait(sec=0, nsec=50_000_000):
+                        line.event_read()
+                    else:
+                        continue
+                else:
+                    # Drain any stale edge event before clocking out the frame.
+                    while line.event_wait(sec=0, nsec=0):
+                        line.event_read()
+                if line.get_value() != 1:
+                    continue
+                raw = bytes(spi.readbytes(SPI_FRAME_BYTES))
+                try:
+                    raw_queue.put_nowait((time.monotonic(), raw))
+                except queue.Full:
+                    queue_drops += 1
+        except Exception as exc:
+            reader_error.append(exc)
+
+    reader = threading.Thread(target=spi_reader, name="spi-reader", daemon=True)
+    reader.start()
+    init_mode = 16 if requested == "pcm16" else 32
+    link.write(f"\nSPIAUDIO {init_mode}\n".encode())
+    try:
+        while not cancelled.is_set():
+            if reader_error:
+                raise reader_error[0]
+            target = requested_format()
+            if target != requested:
+                mode = 16 if target == "pcm16" else 32
+                link.write(f"\nSPIAUDIO {mode}\n".encode())
+                requested = target
+            try:
+                now, raw = raw_queue.get(timeout=0.1)
+            except queue.Empty:
+                now, raw = time.monotonic(), None
+            if raw is not None:
+                try:
+                    _, payload = parse_spi_frame(raw)
+                    records = datagram_records(payload)
+                except ValueError:
+                    crc_errors += 1
+                else:
+                    active = "pcm16" if payload.startswith(b"X16B") else "original"
+                    wire_bytes += SPI_FRAME_BYTES
+                    frames += 1
+                    for board, packet in records:
+                        seq = packet[2]
+                        prior = prev_seq[board]
+                        delta = 1 if prior is None else (seq - prior) & 0xffffffff
+                        if 0 < delta < 0x80000000:
+                            missing += delta - 1
+                            received += 1
+                            prev_seq[board] = seq
+                        last_packet[board] = now
+                        result, overflow = windows.add(board, packet)
+                        if overflow:
+                            on_overflow()
+                        if result is not None:
+                            on_window(result)
+            if now - last_rate >= 2:
+                mbps = round((wire_bytes - rate_bytes) * 8e-6 / (now - last_rate), 3)
+                last_rate, rate_bytes = now, wire_bytes
+            if now - last_counters > .25:
+                on_status([now - instant < 1.5 for instant in last_packet],
+                          windows.gaps, windows.format_skips, dict(
+                              transport="spi", format_available=True, format_active=active,
+                              wifi_mbps=mbps, wifi_bytes=wire_bytes, wifi_datagrams=frames,
+                              wifi_records=received, wifi_missing=missing,
+                              spi_crc_errors=crc_errors, spi_queue_drops=queue_drops,
+                              spi_speed_hz=int(speed_hz)))
+                last_counters = now
+    finally:
+        reader.join(timeout=1)
+        try:
+            line.release()
+        finally:
+            chip.close()
+            spi.close()

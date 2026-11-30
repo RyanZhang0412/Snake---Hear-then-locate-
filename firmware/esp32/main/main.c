@@ -19,7 +19,147 @@
 #include "lwip/sockets.h"
 
 #include "driver/pulse_cnt.h"
+#include "driver/spi_slave.h"
 #include "wire_codec.h"
+
+static const char *TAG="XVFDual";
+
+#define SPI_AUDIO_HOST      SPI3_HOST
+#define SPI_AUDIO_MOSI      23
+#define SPI_AUDIO_MISO      19
+#define SPI_AUDIO_SCLK      18
+#define SPI_AUDIO_CS        5
+#define SPI_AUDIO_HANDSHAKE 27
+#define SPI_FRAME_BYTES     1280
+#define SPI_HDR_BYTES       12
+#define SPI_MAX_PAYLOAD     (SPI_FRAME_BYTES - SPI_HDR_BYTES)
+
+typedef struct __attribute__((packed)) {
+    char magic[4];
+    uint16_t payload_len;
+    uint16_t spi_seq;
+    uint32_t crc32;
+} spi_frame_header_t;
+
+static uint32_t spi_mode;
+static uint32_t spi_frames_sent, spi_timeouts;
+static uint16_t spi_seq_counter;
+static bool spi_initialized, spi_trans_pending;
+static spi_slave_transaction_t spi_pending_trans;
+DMA_ATTR static uint8_t spi_tx_buf[SPI_FRAME_BYTES];
+DMA_ATTR static uint8_t spi_rx_buf[SPI_FRAME_BYTES];
+static uint32_t crc32_table[256];
+static bool crc32_ready;
+
+static void init_crc32_table(void) {
+    if (crc32_ready) return;
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320u ^ (c >> 1)) : (c >> 1);
+        crc32_table[i] = c;
+    }
+    crc32_ready = true;
+}
+
+static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        crc = crc32_table[(crc ^ data[i]) & 0xffu] ^ (crc >> 8);
+    }
+    return crc;
+}
+
+static void IRAM_ATTR spi_post_setup_cb(spi_slave_transaction_t *trans) {
+    (void)trans;
+    gpio_set_level(SPI_AUDIO_HANDSHAKE, 1);
+}
+
+static void IRAM_ATTR spi_post_trans_cb(spi_slave_transaction_t *trans) {
+    (void)trans;
+    gpio_set_level(SPI_AUDIO_HANDSHAKE, 0);
+}
+
+static esp_err_t init_spi_slave(void) {
+    if (spi_initialized) return ESP_OK;
+    init_crc32_table();
+    gpio_config_t hs = {
+        .pin_bit_mask = 1ULL << SPI_AUDIO_HANDSHAKE,
+        .mode = GPIO_MODE_OUTPUT,
+        .pull_up_en = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type = GPIO_INTR_DISABLE,
+    };
+    esp_err_t err = gpio_config(&hs);
+    if (err != ESP_OK) return err;
+    gpio_set_level(SPI_AUDIO_HANDSHAKE, 0);
+
+    spi_bus_config_t buscfg = {
+        .mosi_io_num = SPI_AUDIO_MOSI,
+        .miso_io_num = SPI_AUDIO_MISO,
+        .sclk_io_num = SPI_AUDIO_SCLK,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+        .max_transfer_sz = SPI_FRAME_BYTES,
+    };
+    spi_slave_interface_config_t slvcfg = {
+        .mode = 0,
+        .spics_io_num = SPI_AUDIO_CS,
+        .queue_size = 2,
+        .flags = 0,
+        .post_setup_cb = spi_post_setup_cb,
+        .post_trans_cb = spi_post_trans_cb,
+    };
+    gpio_set_pull_mode(SPI_AUDIO_MOSI, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(SPI_AUDIO_SCLK, GPIO_PULLUP_ONLY);
+    gpio_set_pull_mode(SPI_AUDIO_CS, GPIO_PULLUP_ONLY);
+    err = spi_slave_initialize(SPI_AUDIO_HOST, &buscfg, &slvcfg, SPI_DMA_CH_AUTO);
+    if (err == ESP_OK) {
+        spi_initialized = true;
+        ESP_LOGI(TAG, "SPI3 slave initialized (MOSI=%d MISO=%d SCLK=%d CS=%d HS=%d frame=%d)",
+                 SPI_AUDIO_MOSI, SPI_AUDIO_MISO, SPI_AUDIO_SCLK, SPI_AUDIO_CS, SPI_AUDIO_HANDSHAKE, SPI_FRAME_BYTES);
+    }
+    return err;
+}
+
+static bool spi_wait_pending(TickType_t wait_ticks) {
+    if (!spi_trans_pending) return true;
+    spi_slave_transaction_t *done = NULL;
+    esp_err_t err = spi_slave_get_trans_result(SPI_AUDIO_HOST, &done, wait_ticks);
+    if (err == ESP_OK) {
+        spi_trans_pending = false;
+        __atomic_fetch_add(&spi_frames_sent, 1, __ATOMIC_RELAXED);
+        return true;
+    }
+    __atomic_fetch_add(&spi_timeouts, 1, __ATOMIC_RELAXED);
+    return false;
+}
+
+static esp_err_t spi_send_payload(const uint8_t *payload, size_t payload_len, TickType_t wait_ticks) {
+    if (!spi_initialized || payload_len > SPI_MAX_PAYLOAD) return ESP_ERR_INVALID_STATE;
+    if (!spi_wait_pending(wait_ticks)) return ESP_ERR_TIMEOUT;
+
+    spi_frame_header_t hdr;
+    memcpy(hdr.magic, "XS01", 4);
+    hdr.payload_len = (uint16_t)payload_len;
+    hdr.spi_seq = spi_seq_counter++;
+    uint32_t crc = 0xFFFFFFFFu;
+    crc = crc32_update(crc, (const uint8_t *)&hdr, 8);
+    crc = crc32_update(crc, payload, payload_len);
+    hdr.crc32 = crc ^ 0xFFFFFFFFu;
+
+    memcpy(spi_tx_buf, &hdr, sizeof(hdr));
+    memcpy(spi_tx_buf + SPI_HDR_BYTES, payload, payload_len);
+    if (SPI_HDR_BYTES + payload_len < SPI_FRAME_BYTES) {
+        memset(spi_tx_buf + SPI_HDR_BYTES + payload_len, 0, SPI_FRAME_BYTES - SPI_HDR_BYTES - payload_len);
+    }
+    memset(&spi_pending_trans, 0, sizeof(spi_pending_trans));
+    spi_pending_trans.length = SPI_FRAME_BYTES * 8;
+    spi_pending_trans.tx_buffer = spi_tx_buf;
+    spi_pending_trans.rx_buffer = spi_rx_buf;
+    esp_err_t err = spi_slave_queue_trans(SPI_AUDIO_HOST, &spi_pending_trans, wait_ticks);
+    if (err != ESP_OK) return err;
+    spi_trans_pending = true;
+    return spi_wait_pending(wait_ticks) ? ESP_OK : ESP_ERR_TIMEOUT;
+}
 
 typedef struct {
     int id, din, sda, scl, bclk, ws;
@@ -37,7 +177,6 @@ static int station_retries;
 static bool dfu_active,dfu_finished;
 static uint32_t dfu_next_block;
 static portMUX_TYPE subscriber_mux=portMUX_INITIALIZER_UNLOCKED;
-static const char *TAG="XVFDual";
 typedef struct __attribute__((packed)) {
     char magic[4];uint32_t sequence;uint64_t delivered_frame;
     uint16_t frames,payload_bytes;uint64_t delivery_time_us;uint32_t rx_overflows;
@@ -344,9 +483,11 @@ static void capture_task(void *arg) {
         delivered += bytes / 8;
         b->frames += bytes / 8;
 
-        // Keep DMA draining when the network falls behind. The next transmitted
+        // Keep DMA draining when the network/SPI falls behind. The next transmitted
         // sequence number still exposes any packet discarded here.
-        if (subscription_snapshot(NULL, &packet.epoch) &&
+        bool want_udp = subscription_snapshot(NULL, &packet.epoch);
+        bool want_spi = __atomic_load_n(&spi_mode, __ATOMIC_RELAXED) != 0;
+        if ((want_udp || want_spi) &&
             xQueueSend(tx_queue, &packet, 0) != pdPASS) {
             __atomic_fetch_add(&b->queue_drops, 1, __ATOMIC_RELAXED);
         }
@@ -403,13 +544,46 @@ static void sender_task(void *arg) {
     board_t *first_board = NULL;
     while (1) {
         if (xQueueReceive(tx_queue, &packet, records ? 1 : portMAX_DELAY) != pdPASS) {
-            if (records) send_audio(bundle, used, bundle_epoch, oldest, first_board);
+            uint32_t smode = __atomic_load_n(&spi_mode, __ATOMIC_RELAXED);
+            if (records) {
+                if (smode) spi_send_payload(bundle, used, pdMS_TO_TICKS(50));
+                else send_audio(bundle, used, bundle_epoch, oldest, first_board);
+            }
             used = 4;
             records = 0;
             continue;
         }
         if (__atomic_exchange_n(&tx_hold_requested, 0, __ATOMIC_RELAXED)) {
             vTaskDelay(pdMS_TO_TICKS(250));
+        }
+        uint32_t smode = __atomic_load_n(&spi_mode, __ATOMIC_RELAXED);
+        if (smode) {
+            const size_t bytes = packet.header.payload_bytes;
+            encoded.header = packet.header;
+            if (smode == 16) {
+                size_t size = xvf_encode_pcm16(packet.words, packet.header.frames, encoded.payload);
+                if (size && used + sizeof(packet_header_t) + size <= SPI_MAX_PAYLOAD) {
+                    encoded.header.payload_bytes = size;
+                    size_t record_bytes = sizeof(packet_header_t) + size;
+                    memcpy(bundle + used, &encoded, record_bytes);
+                    used += record_bytes;
+                    if (++records == 3) {
+                        spi_send_payload(bundle, used, pdMS_TO_TICKS(50));
+                        used = 4;
+                        records = 0;
+                    }
+                    continue;
+                }
+                if (records) {
+                    spi_send_payload(bundle, used, pdMS_TO_TICKS(50));
+                    used = 4;
+                    records = 0;
+                }
+            }
+            if (sizeof(packet_header_t) + bytes <= SPI_MAX_PAYLOAD) {
+                spi_send_payload((const uint8_t *)&packet, sizeof(packet_header_t) + bytes, pdMS_TO_TICKS(50));
+            }
+            continue;
         }
         uint32_t epoch;
         if (!subscription_snapshot(NULL, &epoch) || epoch != packet.epoch) continue;
@@ -579,7 +753,7 @@ static void probe_main(void *unused) {
     }
     ESP_ERROR_CHECK(err);
     tx_queue = xQueueCreateStatic(TX_QUEUE_DEPTH, sizeof(audio_packet_t), tx_queue_storage, &tx_queue_state);
-    if (!tx_queue || xTaskCreatePinnedToCore(sender_task, "udp_sender", 6144, NULL, 5, NULL, 1) != pdPASS) abort();
+    if (!tx_queue || xTaskCreatePinnedToCore(sender_task, "audio_tx", 8192, NULL, 6, NULL, 0) != pdPASS) abort();
     setup_wifi();
     if (xTaskCreate(subscriber_task, "subscriber", 4096, NULL, 7, NULL) != pdPASS) abort();
     ESP_ERROR_CHECK(uart_driver_install(UART_NUM_0,1024,0,0,NULL,0));
@@ -644,7 +818,11 @@ static void probe_main(void *unused) {
         } else if (sscanf(line,"MUTE %d %d",&board,&mic)==2 && started && board>=0 && board<2 && mic>=0 && mic<4) {
             err=configure_packed(&boards[board],mic);ESP_LOGI(TAG,"MUTE board %d mic %d result: %s",board,mic,esp_err_to_name(err));
         } else if (!strcmp(line,"STATUS")) {
-            ESP_LOGI(TAG,"started=%d subscribed=%d",started,subscription_snapshot(NULL, NULL));
+            ESP_LOGI(TAG,"started=%d subscribed=%d spi_mode=%lu spi_frames=%lu spi_timeouts=%lu",
+                     started, subscription_snapshot(NULL, NULL),
+                     (unsigned long)__atomic_load_n(&spi_mode, __ATOMIC_RELAXED),
+                     (unsigned long)__atomic_load_n(&spi_frames_sent, __ATOMIC_RELAXED),
+                     (unsigned long)__atomic_load_n(&spi_timeouts, __ATOMIC_RELAXED));
             ESP_LOGI(TAG,"heap_free=%lu heap_minimum=%lu",(unsigned long)esp_get_free_heap_size(),(unsigned long)esp_get_minimum_free_heap_size());
             for (int i=0;i<2;i++) ESP_LOGI(TAG,"Board %d frames=%lu overflows=%lu nonzero_words=%lu ones_words=%lu changing_words=%lu",i,(unsigned long)boards[i].frames,(unsigned long)boards[i].overflows,(unsigned long)boards[i].nonzero_words,(unsigned long)boards[i].ones_words,(unsigned long)boards[i].changing_words);
             for (int i = 0; i < 2; i++) {
@@ -656,12 +834,32 @@ static void probe_main(void *unused) {
                          (unsigned long)__atomic_load_n(&b->send_drops, __ATOMIC_RELAXED),
                          __atomic_load_n(&b->last_send_errno, __ATOMIC_RELAXED));
             }
+        } else if (!strcmp(line, "SPITEST") && !__atomic_load_n(&spi_mode, __ATOMIC_RELAXED)) {
+            err = init_spi_slave();
+            if (err == ESP_OK) {
+                const uint8_t msg[] = "SPITEST_OK_12345";
+                err = spi_send_payload(msg, sizeof(msg) - 1, pdMS_TO_TICKS(5000));
+            }
+            ESP_LOGI(TAG, "SPITEST result: %s", esp_err_to_name(err));
+        } else if (sscanf(line, "SPIAUDIO %d", &board) == 1 && (board == 0 || board == 1 || board == 16 || board == 32)) {
+            uint32_t mode_val = (board == 1) ? 16u : (uint32_t)board;
+            err = mode_val ? init_spi_slave() : ESP_OK;
+            if (err == ESP_OK) {
+                if (mode_val) {
+                    taskENTER_CRITICAL(&subscriber_mux);
+                    subscribed = false;
+                    taskEXIT_CRITICAL(&subscriber_mux);
+                }
+                __atomic_store_n(&spi_mode, mode_val, __ATOMIC_RELAXED);
+            }
+            ESP_LOGI(TAG, "SPIAUDIO mode=%lu result: %s", (unsigned long)mode_val, esp_err_to_name(err));
         } else if (!strcmp(line, "TXHOLD") && started && subscription_snapshot(NULL, NULL)) {
             __atomic_store_n(&tx_hold_requested, 1, __ATOMIC_RELAXED);
             ESP_LOGI(TAG, "Diagnostic UDP sender hold requested: 250 ms");
         } else if (!strcmp(line,"PAUSE")) {
             taskENTER_CRITICAL(&subscriber_mux);subscribed=false;taskEXIT_CRITICAL(&subscriber_mux);
-            ESP_LOGI(TAG,"Network subscription paused; audio acquisition continues.");
+            __atomic_store_n(&spi_mode, 0, __ATOMIC_RELAXED);
+            ESP_LOGI(TAG,"Network/SPI subscription paused; audio acquisition continues.");
         } else if (sscanf(line,"WIFI %64s %126s",ssid,password)==2) {
             err=join_wifi(ssid,password);memset(password,0,sizeof(password));memset(line,0,sizeof(line));
             ESP_LOGI(TAG,"WIFI result: %s",esp_err_to_name(err));
