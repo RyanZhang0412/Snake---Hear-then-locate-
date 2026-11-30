@@ -714,7 +714,7 @@ struct VoskSpotter {
 #ifdef WITH_VOSK
   VoskModel *model = nullptr; VoskRecognizer *rec = nullptr;
 #endif
-  std::vector<std::string> keywords; int seen = 0; bool ok = false; std::string error;
+  std::vector<std::string> keywords; std::map<std::string, int> seen; bool ok = false; std::string error;
   bool init(const std::string &dir, const std::vector<std::string> &kws) {
 #ifdef WITH_VOSK
     vosk_set_log_level(-1);
@@ -732,24 +732,26 @@ struct VoskSpotter {
     p = s.find('"', s.find(':', p) + 1); if (p == std::string::npos) return "";
     auto e = s.find('"', p + 1); return e == std::string::npos ? "" : s.substr(p + 1, e - p - 1);
   }
-  int count(const std::string &text, std::string &which) const {
-    int n = 0; std::stringstream ss(text); std::string w;
-    while (ss >> w) for (auto &k : keywords) if (w == k) { n++; which = k; }
+  std::map<std::string, int> count(const std::string &text) const {
+    std::map<std::string, int> n; std::stringstream ss(text); std::string w;
+    while (ss >> w) for (auto &k : keywords) if (w == k) n[k]++;
     return n;
   }
-  // feed mono samples in [-1, 1]; returns the keyword when a new occurrence just appeared
-  std::string feed(const std::vector<float> &x) {
+  // feed mono samples in [-1, 1]; returns each keyword that just got a new occurrence (two players can overlap)
+  std::vector<std::string> feed(const std::vector<float> &x) {
+    std::vector<std::string> fired;
 #ifdef WITH_VOSK
-    if (!ok) return "";
+    if (!ok) return fired;
     std::vector<float> pcm(x.size()); for (size_t i = 0; i < x.size(); i++) pcm[i] = x[i] * 32767.f;
     bool final = vosk_recognizer_accept_waveform_f(rec, pcm.data(), (int)pcm.size()) == 1;
     std::string text = final ? field(vosk_recognizer_result(rec), "text") : field(vosk_recognizer_partial_result(rec), "partial");
-    std::string which; int n = count(text, which), before = seen;
-    seen = final ? 0 : std::max(seen, n);              // an utterance's count only grows until it is final
-    return n > before ? which : "";
+    for (auto &[k, n] : count(text)) if (n > seen[k]) fired.push_back(k);
+    if (final) seen.clear();                           // an utterance's counts only grow until it is final
+    else for (auto &[k, n] : count(text)) seen[k] = std::max(seen[k], n);
 #else
-    (void)x; return "";
+    (void)x;
 #endif
+    return fired;
   }
 };
 
@@ -916,9 +918,11 @@ int main(int argc, char **argv) {
               double gain = std::min(.5 / std::max(agcPeak, 1e-6), kwsGainMax);
               for (auto &x : mono) x = (float)std::clamp(x * gain, -1.0, 1.0);
               double tk = now_s();
-              std::string kw = a.engine == "vosk" ? vosk.feed(mono) : kws.feed(mono);
+              std::vector<std::string> fired;
+              if (a.engine == "vosk") fired = vosk.feed(mono);
+              else if (auto k = kws.feed(mono); !k.empty()) fired.push_back(k);
               fedUntil = end;
-              if (!kw.empty()) {
+              for (auto &kw : fired) {
                 std::vector<Estimate> est5; for (auto &r : recent) est5.push_back(r.second);
                 auto d = stable_direction(est5);
                 double kwMs = (now_s() - w.arrival) * 1000, decMs = (now_s() - tk) * 1000;
@@ -926,6 +930,8 @@ int main(int argc, char **argv) {
                                  ",\"windows\":" + std::to_string(est5.size()) + ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}";
                 emit(ev);
               }
+              // the next keyword (maybe the other player) gets its own windows, not this phrase's
+              if (!fired.empty()) recent.clear();
             }
           }
         }

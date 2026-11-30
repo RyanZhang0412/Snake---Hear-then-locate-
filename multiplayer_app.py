@@ -129,6 +129,10 @@ class MultiplayerEngine(Engine):
                     },
                 )
 
+    def _keyword_players(self):
+        return {p["keyword"]: (p["id"], player_number(p["id"]) or i + 1)
+                for i, p in enumerate(self.mp.rosters["competitive"]) if p.get("keyword")}
+
     def set_acoustic_mode(self, request):
         resolved = resolve_mode(request)
         with self.lock:
