@@ -217,6 +217,11 @@ class MultiplayerBridge:
                 raise ValueError("manual simulated registration is disabled in live mode")
             self._register(player_id, azimuth, elevation, "demo")
 
+    def register_manual(self, player_id, azimuth, elevation=0.):
+        """Register a player's known physical direction over the control protocol."""
+        with self.lock:
+            self._register(player_id, azimuth, elevation, "manual")
+
     def register_live_estimate(self, estimate, *, expected_epoch=None, registration_token=None):
         with self.lock:
             self.tick()

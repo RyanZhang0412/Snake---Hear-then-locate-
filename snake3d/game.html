@@ -387,6 +387,12 @@ async function startCamera() {
 // ---------------- input: audio (AUDIO_API.md; two players add "player": 1 | 2) ----------------
 function audioInput(msg) {
   if (typeof msg === "string") msg = JSON.parse(msg);
+  if (msg.type === "status" || msg.type === "error") {
+    if ($("audstat")) $("audstat").textContent = msg.type === "error"
+      ? `error: ${msg.error}`
+      : `mode: ${msg.mode} | cal: ${msg.calibrated ? "ok" : "uncal"}${msg.needs_registration ? " | register P1/P2" : ""}`;
+    return;
+  }
   let v = null;
   if (Array.isArray(msg.dir)) v = msg.dir;
   else if (Number.isFinite(msg.azimuth_cw_deg)) {   // Hear-then-Locate convention: 0 = front, clockwise seen from above
@@ -405,7 +411,10 @@ window.audioInput = audioInput;
 function connectAudio(url) {
   if (ws) ws.close();
   ws = new WebSocket(url);
-  ws.onopen = () => { if ($("audstat")) $("audstat").textContent = "connected to " + url; };
+  ws.onopen = () => {
+    if ($("audstat")) $("audstat").textContent = "connected to " + url;
+    try { ws.send(JSON.stringify({ type: "set_mode", players: cfg.players, mp: cfg.mp })); } catch {}
+  };
   ws.onmessage = e => { try { audioInput(e.data); } catch (err) { console.warn("bad audio message", e.data); } };
   ws.onclose = () => { if ($("audstat")) $("audstat").textContent = "disconnected"; };
   ws.onerror = () => { if ($("audstat")) $("audstat").textContent = "cannot connect to " + url; };
@@ -463,7 +472,7 @@ function settingsUI() {
     <span title="A single camera reads a finger as pointing a bit towards the screen. If the snake drifts forward while you point sideways, raise this.">(?)</span>
     <div class="mono" id="camstat">starting camera...</div>`;
   else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
-    <input type="text" id="wsurl" value="${Q.get("audio") || "ws://localhost:8765"}"> <button id="wsgo">connect</button>
+    <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button>
     <div class="mono" id="audstat">not connected</div>`;
   else box.innerHTML = `<div class="h">${mode}</div><br>${HOW.keyboard(cfg.players)}`;
   if (cfg.input === "camera") {

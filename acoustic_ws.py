@@ -1,7 +1,9 @@
-"""Stdlib-only WebSocket broadcast server and acoustic telemetry frame builder.
+"""Stdlib-only bidirectional WebSocket server and acoustic telemetry frame builder.
 
 Provides real-time acoustic primitives (3D direction, loudness, SRP-PHAT
-candidates, and optional player/event tags) compatible with snake3d/AUDIO_API.md.
+candidates, and mode/player/event tags) compatible with snake3d/AUDIO_API.md,
+plus client-to-server JSON commands for mode selection, calibration, and
+player registration.
 """
 import base64
 import hashlib
@@ -13,6 +15,73 @@ import threading
 import time
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+MODE_ALIASES = {
+    "solo": "solo",
+    "single": "solo",
+    "continuous": "solo",
+    "1p": "solo",
+    "coop": "cooperative",
+    "cooperative": "cooperative",
+    "bond": "cooperative",
+    "claps": "cooperative",
+    "compete": "competitive",
+    "competitive": "competitive",
+    "duel": "competitive",
+    "keywords": "competitive",
+}
+
+
+def resolve_mode(request):
+    """Map mode names or game.html {players, mp} configs to solo/cooperative/competitive."""
+    if isinstance(request, str):
+        key = request.strip().lower()
+        if key in MODE_ALIASES:
+            return MODE_ALIASES[key]
+        raise ValueError(f"unsupported mode: {request!r}")
+    if not isinstance(request, dict):
+        raise ValueError("mode request must be a string or object")
+    if request.get("mode") is not None:
+        return resolve_mode(str(request["mode"]))
+    players = request.get("players")
+    if players is not None:
+        if int(players) == 1:
+            return "solo"
+        if int(players) >= 2:
+            mp = str(request.get("mp", "cooperative")).strip().lower()
+            if mp in MODE_ALIASES and MODE_ALIASES[mp] != "solo":
+                return MODE_ALIASES[mp]
+            raise ValueError(f"unsupported multiplayer rule: {mp!r}")
+    raise ValueError("specify mode ('solo', 'cooperative', 'competitive') or players")
+
+
+def normalize_player_id(value):
+    """Accept 1/'1'/'p1' and return ('p1', 1)."""
+    if isinstance(value, bool) or value is None:
+        raise ValueError("player is required")
+    if isinstance(value, int):
+        if value < 1 or value > 10:
+            raise ValueError("player index must be from 1 to 10")
+        return f"p{value}", value
+    text = str(value).strip().lower()
+    if text.isdigit():
+        idx = int(text)
+        if 1 <= idx <= 10:
+            return f"p{idx}", idx
+    if text.startswith("p") and text[1:].isdigit():
+        idx = int(text[1:])
+        if 1 <= idx <= 10:
+            return text, idx
+    raise ValueError(f"invalid player identifier: {value!r}")
+
+
+def player_number(player_id):
+    """Convert 'p1' -> 1, or return None if not numbered."""
+    if isinstance(player_id, int) and not isinstance(player_id, bool):
+        return player_id
+    if isinstance(player_id, str) and player_id.startswith("p") and player_id[1:].isdigit():
+        return int(player_id[1:])
+    return None
 
 
 def direction_vector_cw(azimuth_cw_deg, elevation_deg=0.):
@@ -27,6 +96,20 @@ def direction_vector_cw(azimuth_cw_deg, elevation_deg=0.):
     return [round(horiz * math.sin(az), 4),
             round(horiz * math.cos(az), 4),
             round(math.sin(el), 4)]
+
+
+def angles_from_game_dir(vec):
+    """Inverse of direction_vector_cw: [x=right, y=forward, z=up] -> (azimuth_cw_deg, elevation_deg)."""
+    if not vec or len(vec) != 3:
+        return None, None
+    x, y, z = float(vec[0]), float(vec[1]), float(vec[2])
+    norm = math.sqrt(x * x + y * y + z * z)
+    if norm < 1e-6:
+        return None, None
+    x, y, z = x / norm, y / norm, z / norm
+    el = math.degrees(math.asin(max(-1., min(1., z))))
+    az = None if abs(el) >= 89.5 else (math.degrees(math.atan2(x, y)) % 360.)
+    return (None if az is None else round(az, 1)), round(el, 1)
 
 
 def normalize_level(level_dbfs, noise_floor_dbfs=None):
@@ -61,46 +144,57 @@ def format_candidates(candidates):
 
 
 def build_acoustic_frame(state, *, direction=None, candidates=None, player=None,
-                         event=None, speed=None, timestamp=None):
+                         event=None, speed=None, timestamp=None, mode=None,
+                         telemetry_only=False, extra=None):
     """Build a JSON-serializable acoustic telemetry packet from Engine state."""
     level_dbfs = state.get("level_dbfs")
     noise_floor = state.get("noise_floor_dbfs")
     level = normalize_level(level_dbfs, noise_floor)
     frame = {
+        "type": "acoustic",
+        "mode": mode or state.get("acoustic_mode", "solo"),
         "timestamp": round(time.time() if timestamp is None else float(timestamp), 3),
         "source": state.get("source"),
         "calibrated": state.get("calibration") == "calibrated",
-        "level": level,
+        "level": None if telemetry_only else level,
         "level_dbfs": level_dbfs,
         "noise_floor_dbfs": round(float(noise_floor), 1) if noise_floor is not None else None,
         "rms": round(10 ** (level_dbfs / 20.), 6) if level_dbfs is not None else None,
         "candidates": format_candidates(state.get("candidates") if candidates is None else candidates),
     }
-    if direction is None and state.get("source") == "tracking":
-        direction = {
-            "azimuth": state.get("azimuth"),
-            "elevation": state.get("elevation"),
-            "score": state.get("score"),
-        }
-    if direction is not None:
-        az = direction.get("azimuth", direction.get("azimuth_cw_deg"))
-        el = direction.get("elevation", direction.get("elevation_deg"))
-        score = direction.get("score")
-        if az is not None and math.isfinite(az):
-            frame["azimuth_cw_deg"] = round(float(az) % 360., 1)
-            frame["elevation_deg"] = round(float(0. if el is None else el), 1)
-            frame["dir"] = direction_vector_cw(frame["azimuth_cw_deg"], frame["elevation_deg"])
-        elif el is not None and math.isfinite(el):
-            frame["elevation_deg"] = round(float(el), 1)
-            frame["dir"] = direction_vector_cw(None, frame["elevation_deg"])
-        if score is not None and math.isfinite(score):
-            frame["score"] = round(float(score), 3)
-    if speed is not None and math.isfinite(speed):
-        frame["speed"] = round(float(speed), 3)
+    if not telemetry_only:
+        if direction is None and state.get("source") == "tracking":
+            direction = {
+                "azimuth": state.get("azimuth"),
+                "elevation": state.get("elevation"),
+                "score": state.get("score"),
+            }
+        if direction is not None:
+            vec_in = direction.get("dir")
+            az = direction.get("azimuth", direction.get("azimuth_cw_deg"))
+            el = direction.get("elevation", direction.get("elevation_deg"))
+            score = direction.get("score")
+            if vec_in is not None and az is None:
+                az, el = angles_from_game_dir(vec_in)
+            if az is not None and math.isfinite(az):
+                frame["azimuth_cw_deg"] = round(float(az) % 360., 1)
+                frame["elevation_deg"] = round(float(0. if el is None else el), 1)
+                frame["dir"] = ([round(float(v), 4) for v in vec_in] if vec_in is not None
+                                else direction_vector_cw(frame["azimuth_cw_deg"], frame["elevation_deg"]))
+            elif el is not None and math.isfinite(el):
+                frame["elevation_deg"] = round(float(el), 1)
+                frame["dir"] = ([round(float(v), 4) for v in vec_in] if vec_in is not None
+                                else direction_vector_cw(None, frame["elevation_deg"]))
+            if score is not None and math.isfinite(score):
+                frame["score"] = round(float(score), 3)
+        if speed is not None and math.isfinite(speed):
+            frame["speed"] = round(float(speed), 3)
     if player is not None:
         frame["player"] = player
     if event is not None:
         frame["event"] = event
+    if extra:
+        frame.update(extra)
     return frame
 
 
@@ -152,11 +246,13 @@ def _recv_exact(conn: socket.socket, size: int) -> bytes:
 
 
 class AcousticFeedServer:
-    """Multi-client RFC 6455 WebSocket server pushing JSON acoustic frames."""
+    """Multi-client bidirectional RFC 6455 WebSocket server for acoustic frames & commands."""
 
-    def __init__(self, host="127.0.0.1", port=8765):
+    def __init__(self, host="127.0.0.1", port=8765, *, on_message=None, on_connect=None):
         self.host = host
         self._requested_port = port
+        self._on_message = on_message
+        self._on_connect = on_connect
         self._sock = None
         self._stop = threading.Event()
         self._lock = threading.Lock()
@@ -174,6 +270,11 @@ class AcousticFeedServer:
     def client_count(self):
         with self._lock:
             return len(self._clients)
+
+    def set_callbacks(self, *, on_message=None, on_connect=None):
+        with self._lock:
+            self._on_message = on_message
+            self._on_connect = on_connect
 
     def start(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -208,11 +309,12 @@ class AcousticFeedServer:
         if self._thread is not None:
             self._thread.join(timeout=2)
 
-    def publish(self, message: dict):
+    def publish(self, message: dict, *, cache: bool = True):
         """Broadcast a JSON message to all connected WebSocket clients."""
         frame = encode_ws_frame(json.dumps(message, allow_nan=False).encode("utf-8"), opcode=0x1)
         with self._lock:
-            self._latest = frame
+            if cache:
+                self._latest = frame
             targets = list(self._clients.items())
         dead = []
         for conn, send_lock in targets:
@@ -223,6 +325,11 @@ class AcousticFeedServer:
                     dead.append(conn)
         if dead:
             self._drop_clients(dead)
+
+    def _send_one(self, conn: socket.socket, send_lock: threading.Lock, message: dict):
+        frame = encode_ws_frame(json.dumps(message, allow_nan=False).encode("utf-8"), opcode=0x1)
+        with send_lock:
+            conn.sendall(frame)
 
     def _drop_clients(self, conns):
         with self._lock:
@@ -254,6 +361,14 @@ class AcousticFeedServer:
             with self._lock:
                 self._clients[conn] = send_lock
                 initial = self._latest
+                on_connect = self._on_connect
+            if on_connect is not None:
+                try:
+                    status = on_connect()
+                    if isinstance(status, dict):
+                        self._send_one(conn, send_lock, status)
+                except Exception:
+                    pass
             if initial is not None:
                 with send_lock:
                     conn.sendall(initial)
@@ -290,6 +405,25 @@ class AcousticFeedServer:
                 if opcode == 0x9:  # Ping -> Pong
                     with send_lock:
                         conn.sendall(encode_ws_frame(payload, opcode=0xA))
+                    continue
+                if opcode == 0x1:  # Client JSON command
+                    with self._lock:
+                        handler = self._on_message
+                    if handler is None:
+                        continue
+                    try:
+                        req = json.loads(payload.decode("utf-8"))
+                        if not isinstance(req, dict):
+                            raise ValueError("command must be a JSON object")
+                        reply = handler(req)
+                    except Exception as exc:
+                        reply = {"type": "error", "error": str(exc)}
+                    if isinstance(reply, dict):
+                        if reply.get("_broadcast"):
+                            msg = {k: v for k, v in reply.items() if k != "_broadcast"}
+                            self.publish(msg, cache=False)
+                        else:
+                            self._send_one(conn, send_lock, reply)
         except OSError:
             pass
         finally:
