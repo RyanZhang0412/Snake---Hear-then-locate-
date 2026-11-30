@@ -99,6 +99,9 @@
   #menu .how { margin-top: 14px; max-width: 640px; text-align: center; color: var(--ink); font-style: italic; min-height: 42px; }
   #go { margin-top: 10px; flex-shrink: 0; width: 260px; padding: 12px 0 14px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #fff3d6; cursor: pointer;
         background: linear-gradient(#c0463a, #7d2219); border: 3px solid var(--line); border-radius: 12px; box-shadow: inset 0 0 0 2px #e98a6a, 0 6px 0 var(--line); }
+  .hidden { display: none; }
+  .gobar { display: flex; gap: 14px; }
+  .loaderr { position: fixed; top: 45%; width: 100%; text-align: center; }
   #resume { margin-top: 10px; width: 220px; padding: 12px 0 14px; font-size: 26px; font-weight: bold; letter-spacing: 3px; color: #10230f; cursor: pointer;
             background: linear-gradient(#e8c864, #b8862b); border: 3px solid var(--line); border-radius: 12px; box-shadow: inset 0 0 0 2px #fff0b0, 0 6px 0 var(--line); }
   #resume:hover { filter: brightness(1.1); }
@@ -111,7 +114,7 @@
 <div id="vignette"></div>
 <div id="topbar"><span class="title outline">Acoustic Snake</span><div id="players"></div>
   <div class="plate" id="objplate"><span class="gem"></span>treasures <b id="left">-</b></div>
-  <div class="plate" id="timeplate" style="display:none"><span class="glass">⧗</span><b id="clock">3:00</b></div>
+  <div class="plate hidden" id="timeplate"><span class="glass">⧗</span><b id="clock">3:00</b></div>
   <div class="right"><button class="stone" id="btn-menu">Menu · M</button><button class="stone" id="btn-restart">Restart · R</button></div></div>
 <div id="sidebar">
 <div id="settings"></div>
@@ -148,7 +151,7 @@
     <button class="cardopt" data-v="keyboard"><span class="name outline">Keyboard</span><span class="art blue">⌨</span><span class="txt">For testing.</span></button>
   </div>
   <div class="how" id="how"></div>
-  <div style="display:flex; gap:14px"><button id="resume" class="outline" style="display:none">RESUME</button><button id="go" class="outline">EMBARK</button></div>
+  <div class="gobar"><button id="resume" class="outline hidden">RESUME</button><button id="go" class="outline">EMBARK</button></div>
   <div class="foot">Clap and keyword multiplayer with the mic array: <a href="multiplayer.html">Boyu's page</a> (run <code>python app.py --multiplayer</code>)</div>
 </div>
 
@@ -310,8 +313,18 @@ let goal = null, rings = [], flash = null, paused = true, menuOpen = true, lastT
 
 async function load() {
   const meta = await (await fetch(LEVEL_DIR + "level3d.json")).json();
-  const vox = new Uint8Array(await (await fetch(LEVEL_DIR + "voxels.bin")).arrayBuffer());
+  let vox = new Uint8Array(await (await fetch(LEVEL_DIR + "voxels.bin")).arrayBuffer());
   const buf = await (await fetch(LEVEL_DIR + meta.points.file)).arrayBuffer();
+  // more headroom than the 2 m the level was exported with, so the snake doesn't keep bouncing off the ceiling;
+  // walls that reach the old top keep going up, so the room stays closed
+  const v0 = meta.voxel, want = Math.round(+(Q.get("height") || 3.5) / v0.size), extra = Math.max(0, want - v0.nz);
+  if (extra) {
+    const layer = v0.nx * v0.ny, tall = new Uint8Array(layer * (v0.nz + extra));
+    tall.set(vox);
+    const top = vox.subarray(layer * (v0.nz - 1));
+    for (let k = v0.nz; k < v0.nz + extra; k++) for (let n = 0; n < layer; n++) if (top[n] === 1) tall[k * layer + n] = 1;
+    vox = tall; v0.nz += extra; meta.arena.height = v0.nz * v0.size;
+  }
   level = new Level(meta, vox);
   nPts = meta.points.n;
   const xyz = new Float32Array(buf, 0, nPts * 3), lab = new Uint8Array(buf, nPts * 12, nPts);
@@ -346,7 +359,7 @@ function restart() {
   ctrl = {}; eatTime.fill(-1); pops = []; paused = menuOpen;
   // solo goal: eat every reachable treasure before the clock runs out; each pellet adds time
   goal = cfg.players === 1 ? { limit: GOAL_TIME, left: GOAL_TIME, used: 0, timeout: false, best: +localStorage.getItem(bestKey()) || null, saved: false } : null;
-  $("timeplate").style.display = goal ? "" : "none";
+  $("timeplate").classList.toggle("hidden", !goal);
   buildHud();
 }
 window.game = { get world() { return world; }, cfg, drive: (...a) => drive(...a) };   // for debugging / automated tests
@@ -548,7 +561,7 @@ function menuSync() {
   document.querySelectorAll("#menu .opts").forEach(row => row.querySelectorAll("button").forEach(b =>
     b.classList.toggle("on", String(cfg[row.dataset.key]) === b.dataset.v)));
   $("q-mp").style.display = document.querySelector('[data-key="mp"]').style.display = cfg.players === 1 ? "none" : "";
-  $("resume").style.display = canResume() ? "" : "none";
+  $("resume").classList.toggle("hidden", !canResume());
   $("go").textContent = canResume() ? "NEW GAME" : "EMBARK";
   $("how").textContent = (cfg.players === 2 ? MP[cfg.mp] + "  " : `Goal: eat all ${level?.foodTotal ?? ""} treasures in ${clock(GOAL_TIME)}. Pellets add ${PELLET_TIME} s. Faster clears earn more stars.  `) + HOW[cfg.input](cfg.players);
 }
@@ -621,8 +634,10 @@ addEventListener("keyup", e => { keysDown.delete(e.code); });
 
 // ---------------- HUD ----------------
 function buildHud() {
-  $("players").innerHTML = ids.map(id => `<div class="plate" id="hud-${id}"><span class="gem" style="background:${css(COLORS[id])}"></span>` +
+  $("players").innerHTML = ids.map(id => `<div class="plate" id="hud-${id}"><span class="gem" data-color="${css(COLORS[id])}"></span>` +
     `${NAMES[id]} <b id="sc-${id}">0</b><span class="sp" id="sp-${id}"></span></div>`).join("");
+  // inline style attributes are blocked by the server's CSP; setting the property from script is allowed
+  document.querySelectorAll("#players .gem").forEach(g => { g.style.background = g.dataset.color; });
 }
 function hud() {
   for (const id of ids) {
@@ -759,7 +774,7 @@ function banner(t, sub, small = false) {
 
 if (!gl) document.body.innerHTML = "<p style='padding:40px'>This browser has no WebGL2.</p>";
 else load().then(() => { restart(); menuSync(); if (Q.get("start") === "1") startGame(); }).catch(err => {
-  document.body.insertAdjacentHTML("beforeend", `<p style="position:fixed;top:45%;width:100%;text-align:center">
+  document.body.insertAdjacentHTML("beforeend", `<p class="loaderr">
     Couldn't load ${LEVEL_DIR} (${err.message}). Serve the folder: <code>python3 -m http.server 8000</code></p>`);
   console.error(err);
 });
