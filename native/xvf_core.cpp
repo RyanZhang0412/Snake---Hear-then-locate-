@@ -46,6 +46,18 @@
 #ifdef WITH_SHERPA
 #include "third_party/c-api.h"
 #endif
+#ifdef WITH_VOSK
+// the few functions of Vosk's C API (vosk_api.h) we use; the library ships in the Python wheel
+extern "C" {
+struct VoskModel; struct VoskRecognizer;
+VoskModel *vosk_model_new(const char *model_path);
+VoskRecognizer *vosk_recognizer_new(VoskModel *model, float sample_rate);
+int vosk_recognizer_accept_waveform_f(VoskRecognizer *recognizer, const float *data, int length);
+const char *vosk_recognizer_partial_result(VoskRecognizer *recognizer);
+const char *vosk_recognizer_result(VoskRecognizer *recognizer);
+void vosk_set_log_level(int log_level);
+}
+#endif
 
 using cplx = std::complex<double>;
 static constexpr int RATE = 16000, WINDOW = 4096, FRAME = 512, OVERSAMPLE = 8, FFT_SIZE = FRAME * OVERSAMPLE;
@@ -694,9 +706,57 @@ struct Kws {
   }
 };
 
+// Streaming Vosk recognition with the full vocabulary; a keyword fires as soon as it appears in the *partial*
+// result. Measured on the Jetson: 28-206 ms after the word ends, versus 410-560 ms for the sherpa spotter,
+// whose streaming chunk has to fill and see trailing blanks first. A full vocabulary (not a keyword-only
+// grammar) keeps other speech from being forced onto the keyword.
+struct VoskSpotter {
+#ifdef WITH_VOSK
+  VoskModel *model = nullptr; VoskRecognizer *rec = nullptr;
+#endif
+  std::vector<std::string> keywords; int seen = 0; bool ok = false; std::string error;
+  bool init(const std::string &dir, const std::vector<std::string> &kws) {
+#ifdef WITH_VOSK
+    vosk_set_log_level(-1);
+    model = vosk_model_new(dir.c_str()); if (!model) { error = "cannot load the Vosk model"; return false; }
+    rec = vosk_recognizer_new(model, RATE); ok = rec != nullptr; keywords = kws;
+    if (!ok) error = "cannot create the Vosk recognizer";
+    return ok;
+#else
+    (void)dir; (void)kws; error = "built without Vosk"; return false;
+#endif
+  }
+  static std::string field(const char *json, const char *key) {
+    std::string s = json ? json : "", k = std::string("\"") + key + "\"";
+    auto p = s.find(k); if (p == std::string::npos) return "";
+    p = s.find('"', s.find(':', p) + 1); if (p == std::string::npos) return "";
+    auto e = s.find('"', p + 1); return e == std::string::npos ? "" : s.substr(p + 1, e - p - 1);
+  }
+  int count(const std::string &text, std::string &which) const {
+    int n = 0; std::stringstream ss(text); std::string w;
+    while (ss >> w) for (auto &k : keywords) if (w == k) { n++; which = k; }
+    return n;
+  }
+  // feed mono samples in [-1, 1]; returns the keyword when a new occurrence just appeared
+  std::string feed(const std::vector<float> &x) {
+#ifdef WITH_VOSK
+    if (!ok) return "";
+    std::vector<float> pcm(x.size()); for (size_t i = 0; i < x.size(); i++) pcm[i] = x[i] * 32767.f;
+    bool final = vosk_recognizer_accept_waveform_f(rec, pcm.data(), (int)pcm.size()) == 1;
+    std::string text = final ? field(vosk_recognizer_result(rec), "text") : field(vosk_recognizer_partial_result(rec), "partial");
+    std::string which; int n = count(text, which), before = seen;
+    seen = final ? 0 : std::max(seen, n);              // an utterance's count only grows until it is final
+    return n > before ? which : "";
+#else
+    (void)x; return "";
+#endif
+  }
+};
+
 // ------------------------------------------------------------------ main loop
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
+  std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
   int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest;
 };
 
@@ -728,6 +788,8 @@ int main(int argc, char **argv) {
     else if (k == "--speed") a.speed = std::stoul(v()); else if (k == "--offset") a.offset = std::stod(v());
     else if (k == "--hop") HOP = std::stoi(v()); else if (k == "--kws-model") a.kws = v(); else if (k == "--keywords") a.keywords = v();
     else if (k == "--kws-gain-max") a.kwsGainMax = std::stod(v());
+    else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
+    else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
     else { fprintf(stderr, "unknown argument %s\n", k.c_str()); return 2; }
   }
@@ -737,8 +799,11 @@ int main(int argc, char **argv) {
   g_sock = socket(AF_INET, SOCK_DGRAM, 0); g_dest.sin_family = AF_INET; g_dest.sin_port = htons(a.udp); g_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
   Localizer L(a.array);
-  Kws kws; bool kwsOk = !a.kws.empty() && kws.init(a.kws, a.keywords);
-  logmsg("native pipeline: hop %d samples (%.0f ms), keyword spotter %s", HOP, HOP * 1000.0 / RATE, kwsOk ? "ready" : (a.kws.empty() ? "off" : kws.error.c_str()));
+  Kws kws; VoskSpotter vosk; bool kwsOk = false; std::string kwsWhat;
+  if (a.engine == "vosk" && !a.voskModel.empty()) { kwsOk = vosk.init(a.voskModel, a.words); kwsWhat = kwsOk ? "Vosk partial results" : vosk.error; }
+  else if (!a.kws.empty()) { kwsOk = kws.init(a.kws, a.keywords); kwsWhat = kwsOk ? "sherpa-onnx spotter" : kws.error; }
+  else kwsWhat = "off";
+  logmsg("native pipeline: hop %d samples (%.0f ms), keyword: %s", HOP, HOP * 1000.0 / RATE, kwsWhat.c_str());
 
   emit("{\"t\":\"status\",\"status\":\"checking the ESP32 and both boards\"}");
   int sfd = serial_open(a.serial.c_str());
@@ -851,13 +916,13 @@ int main(int argc, char **argv) {
               double gain = std::min(.5 / std::max(agcPeak, 1e-6), kwsGainMax);
               for (auto &x : mono) x = (float)std::clamp(x * gain, -1.0, 1.0);
               double tk = now_s();
-              std::string kw = kws.feed(mono);
+              std::string kw = a.engine == "vosk" ? vosk.feed(mono) : kws.feed(mono);
               fedUntil = end;
               if (!kw.empty()) {
                 std::vector<Estimate> est5; for (auto &r : recent) est5.push_back(r.second);
                 auto d = stable_direction(est5);
                 double kwMs = (now_s() - w.arrival) * 1000, decMs = (now_s() - tk) * 1000;
-                std::string ev = "{\"t\":\"event\",\"event\":\"speech\",\"keyword\":\"" + esc(kw) + "\",\"direction\":" + (d ? est_json(*d, false) : std::string("null")) +
+                std::string ev = "{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"" + a.engine + "\",\"keyword\":\"" + esc(kw) + "\",\"direction\":" + (d ? est_json(*d, false) : std::string("null")) +
                                  ",\"windows\":" + std::to_string(est5.size()) + ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}";
                 emit(ev);
               }
