@@ -98,14 +98,14 @@
     "players": [
       {
         "id": "p1",
-        "name": "Claude",
-        "keyword": "claude",
+        "name": "Snake",
+        "keyword": "snake",
         "color": "#57e3a4"
       },
       {
         "id": "p2",
-        "name": "Kimi",
-        "keyword": "kimi",
+        "name": "Rocket",
+        "keyword": "rocket",
         "color": "#71b7ff"
       },
       {

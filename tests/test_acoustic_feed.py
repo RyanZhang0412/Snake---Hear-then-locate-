@@ -306,7 +306,7 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
 
                 # Trigger competitive keyword -> forwards player=2 frame over WS.
                 _ws_send_masked_text(client, {
-                    "type": "demo", "kind": "keyword", "keyword": "kimi",
+                    "type": "demo", "kind": "keyword", "keyword": "rocket",
                     "azimuth": 90, "elevation": 0,
                 })
                 frames = [json.loads(_ws_read_frame(client)[1].decode("utf-8")) for _ in range(2)]
@@ -314,7 +314,7 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
                 self.assertEqual(acoustic["mode"], "competitive")
                 self.assertEqual(acoustic["event"], "keyword")
                 self.assertEqual(acoustic["player"], 2)
-                self.assertEqual(acoustic["keyword"], "kimi")
+                self.assertEqual(acoustic["keyword"], "rocket")
                 self.assertEqual(acoustic["azimuth_cw_deg"], 90.0)
 
                 # Switch to cooperative, manually register player 1, send demo clap.

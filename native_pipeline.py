@@ -24,7 +24,7 @@ def spotter_words(config=ROOT / "multiplayer_config.json"):
         players = json.loads(Path(config).read_text())["competitive"]["players"]
         words += [p["keyword"].lower() for p in players if p.get("keyword")]
     except (OSError, ValueError, KeyError, TypeError):
-        words += ["claude", "kimi", "banana", "tiger"]
+        words += ["rocket", "banana", "tiger"]
     return list(dict.fromkeys(words))
 
 
