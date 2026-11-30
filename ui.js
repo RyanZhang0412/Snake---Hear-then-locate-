@@ -338,6 +338,7 @@ async function refresh() {
     try {
         const response = await fetch("/api/state");
         const state = await response.json();
+        get("multiplayer-link").hidden = state.multiplayer_url !== "/multiplayer";
         setLabel("mode", ...(state.mode === "demo" ? ["Demo mode", "模拟模式"] : ["Live capture", "实机采集"]));
         if (!mode) {
             mode = state.mode;
@@ -388,6 +389,7 @@ async function refresh() {
         }
         render(state.azimuth, state.elevation);
     } catch {
+        get("multiplayer-link").hidden = true;
         setLabel("mode", "Local service disconnected", "本机服务已断开");
         get("transport_format").disabled = true;
         setLabel("transport-note", "Waiting for audio", "等待接收音频");
