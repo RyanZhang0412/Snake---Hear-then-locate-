@@ -14,6 +14,7 @@ import webbrowser
 
 import numpy as np
 
+from acoustic_ws import AcousticFeedServer, build_acoustic_frame
 from localize import Localizer, RATE
 from mic_preview import RecentAudio, preview_pair
 from sound_events import ClapMonitor, Yamnet, pcm_levels
@@ -97,6 +98,7 @@ class Engine:
         self.speech_until = 0.
         self.speech_direction = None
         self.speech_matched = False
+        self.acoustic_feed = None
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
             try:
@@ -109,7 +111,7 @@ class Engine:
                 except (ImportError, OSError, RuntimeError, ValueError) as exc:
                     print("Speech recognition unavailable:", exc, flush=True)
         self.state = {
-            "mode": mode, "azimuth": None, "elevation": None, "score": None,
+            "mode": mode, "azimuth": None, "elevation": None, "score": None, "candidates": [],
             "boards": [False, False], "gaps": 0, "skips": 0, "windows": 0,
             "gap_cm": model.gap_cm, "status": "正在启动双板",
             "calibration": "calibrated" if saved_offset is not None else "ready",
@@ -122,7 +124,26 @@ class Engine:
             "keyword_model": KEYWORD_MODEL_NAME if self.speech and keyword_model else None,
             "trigger_input": "speech" if self.speech else "clap", "denoise": True,
             "transport_format": "pcm16", "format_available": False, "format_active": None,
+            "ws_port": None,
         }
+
+    def set_acoustic_feed(self, feed):
+        with self.lock:
+            self.acoustic_feed = feed
+            self.state["ws_port"] = feed.port if feed is not None else None
+
+    def acoustic_snapshot(self):
+        return build_acoustic_frame(self.snapshot())
+
+    def _publish_acoustic(self, *, direction=None, candidates=None, player=None,
+                          event=None, speed=None):
+        feed = self.acoustic_feed
+        if feed is None:
+            return
+        frame = build_acoustic_frame(
+            self.snapshot(), direction=direction, candidates=candidates,
+            player=player, event=event, speed=speed)
+        feed.publish(frame)
 
     def update(self, **values):
         with self.lock:
@@ -135,6 +156,7 @@ class Engine:
             if self.deadline and now > self.deadline:
                 self.finish_reference()
             view = dict(self.state)
+            view["candidates"] = list(self.state.get("candidates", ()))
             if direction_old:
                 view.update(azimuth=None, elevation=None, score=None)
             view["clap_active"] = now < self.clap_until
@@ -147,7 +169,7 @@ class Engine:
             view["preview_ready"] = bool(self.recent_audio and self.recent_audio.chunks
                                          and now - self.last_audio <= 4.)
             if not view["boards"][0] or not view["boards"][1] or now - self.last_audio > .8:
-                view.update(level_dbfs=None, noise_floor_dbfs=None)
+                view.update(level_dbfs=None, noise_floor_dbfs=None, candidates=[])
             elif view["trigger_input"] == "clap" and view["clap_active"] and self.clap_direction is not None:
                 view.update(self.clap_direction)
             return view
@@ -298,6 +320,7 @@ class Engine:
                                        .91 * self.noise_spectrum + .09 * profile)
             if active != "active" or corr is None:
                 self.tracker.update(None, now)
+                self.state["candidates"] = []
                 if active == "active":
                     self.state["source"] = "uncertain"
             elif self.deadline and now <= self.deadline - .45:
@@ -331,16 +354,24 @@ class Engine:
                     self.state["clap_rise_db"] = round(rise, 1)
                     self.clap_until = now + 1.2
                     self.clap_direction = estimate if tracker is self.tracker else None
+                if kind == "confirmed" and estimate is not None:
+                    self._publish_acoustic(
+                        direction=estimate, candidates=estimate.get("candidates", []),
+                        event="clap")
         estimate = None
         if active == "active" and corr is not None:
             estimate = self.model.direction(corr, phase, offset)
             with self.lock:
                 if tracker is self.tracker:
+                    self.state["candidates"] = list(estimate.get("candidates", ()))
                     direction = tracker.update(estimate, now)
                     self.state["source"] = "tracking" if direction else "uncertain"
                     if direction is not None:
                         self.state.update(direction)
                         self.last_direction = now
+
+        if not self.deadline:
+            self._publish_acoustic()
 
         context = (tracker, use_denoise, offset) if voice else None
         if self.speech is not None and self.speech_context != context:
@@ -367,6 +398,15 @@ class Engine:
                     if self.speech_matched:
                         self.state["speech_count"] += 1
                     self.speech_until = time.monotonic() + 1.8
+                    matched = self.speech_matched
+                    direction = self.speech_direction
+                else:
+                    matched = False
+                    direction = None
+            if matched and direction is not None:
+                self._publish_acoustic(
+                    direction=direction, candidates=direction.get("candidates", []),
+                    event="speech")
 
     def signal_status(self, boards, gaps, skips, transport):
         status = "双板接收中" if all(boards) else "正在等待两块板的数据"
@@ -457,6 +497,8 @@ def handler_for(engine):
             path = url.path
             if path == "/api/state":
                 self.send_json(engine.snapshot())
+            elif path == "/api/acoustic":
+                self.send_json(engine.acoustic_snapshot())
             elif path == "/api/claps":
                 value = parse_qs(url.query).get("after", [None])[0]
                 try:
@@ -505,6 +547,20 @@ def handler_for(engine):
     return Handler
 
 
+def start_acoustic_feed(bind, requested_port, http_port, *, disabled=False):
+    if disabled:
+        return None
+    target = (8765 if http_port != 8765 else 8766) if requested_port is None else requested_port
+    try:
+        return AcousticFeedServer(bind, target).start()
+    except OSError:
+        if requested_port is not None:
+            raise
+        feed = AcousticFeedServer(bind, 0).start()
+        print(f"WebSocket port {target} busy; using ws://{bind}:{feed.port}", flush=True)
+        return feed
+
+
 def main():
     # Keep the original capture/calibration/game path as the default.  The new
     # flag delegates all remaining arguments to Boyu's multiplayer runner.
@@ -519,7 +575,10 @@ def main():
     parser.add_argument("--host", help="ESP32 IP with Wi-Fi and capture already started")
     parser.add_argument("--serial", help="serial override when starting the ESP32")
     parser.add_argument("--port", type=int, default=0, help="HTTP port; default finds a free port")
-    parser.add_argument("--bind", default="127.0.0.1", help="HTTP listen address, e.g. 0.0.0.0 for LAN/SSH access")
+    parser.add_argument("--bind", default="127.0.0.1", help="HTTP/WS listen address, e.g. 0.0.0.0 for LAN/SSH access")
+    parser.add_argument("--ws-port", type=int, default=None,
+                        help="WebSocket port for real-time acoustic telemetry (default 8765, 0 picks a free port)")
+    parser.add_argument("--no-ws", action="store_true", help="disable the WebSocket acoustic telemetry server")
     parser.add_argument("--spi", action="store_true", help="receive audio directly from ESP32 over SPI instead of Wi-Fi UDP")
     parser.add_argument("--spi-device", default="/dev/spidev0.0", help="Linux spidev path for --spi")
     parser.add_argument("--spi-speed", type=int, default=8_000_000, help="SPI clock frequency in Hz for --spi")
@@ -538,6 +597,8 @@ def main():
         parser.error("--host, --serial, and --spi require --live")
     if args.host and (args.serial or args.spi):
         parser.error("Cannot combine --host with --serial or --spi")
+    if args.ws_port is not None and not 0 <= args.ws_port <= 65535:
+        parser.error("--ws-port must be from 0 to 65535")
     mode = "live" if args.live else "demo"
     speech_model = ROOT / "models" / MODEL_NAME
     keyword_model = ROOT / "models" / KEYWORD_MODEL_NAME
@@ -548,13 +609,20 @@ def main():
     if args.game:
         engine.set_audio("trigger_input", "clap")
     with ThreadingHTTPServer((args.bind, args.port), handler_for(engine)) as server:
+        feed = None
+        try:
+            feed = start_acoustic_feed(args.bind, args.ws_port, server.server_port, disabled=args.no_ws)
+        except OSError as exc:
+            parser.error(f"Cannot open WebSocket port: {exc}")
+        engine.set_acoustic_feed(feed)
         worker = None
         if args.live:
             worker = threading.Thread(target=engine.start_live, args=(args,), daemon=True)
             worker.start()
         display_host = "127.0.0.1" if args.bind == "0.0.0.0" else args.bind
         url = f"http://{display_host}:{server.server_port}/" + ("snake" if args.game else "")
-        print(f"Open {url}   |   Ctrl+C to stop", flush=True)
+        ws_note = f"   |   WS ws://{display_host}:{feed.port}" if feed is not None else ""
+        print(f"Open {url}{ws_note}   |   Ctrl+C to stop", flush=True)
         if not args.no_browser:
             webbrowser.open(url)
         try:
@@ -565,6 +633,8 @@ def main():
             engine.stop.set()
             if worker is not None:
                 worker.join(timeout=3)
+            if feed is not None:
+                feed.close()
             if engine.speech is not None:
                 engine.speech.close()
 
