@@ -20,6 +20,7 @@ from mic_preview import RecentAudio, preview_pair
 from sound_events import ClapMonitor, Yamnet, pcm_levels
 from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
 from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
+from native_pipeline import NativeRunner, native_available
 from tracking import DirectionTracker, SoundActivity
 
 ROOT = Path(__file__).resolve().parent
@@ -99,6 +100,15 @@ class Engine:
         self.speech_direction = None
         self.speech_matched = False
         self.acoustic_feed = None
+        # Pipeline switching (Python capture <-> native/xvf_core) and latency telemetry.
+        self.capture_stop = threading.Event()   # stops only the Python capture thread
+        self.capture_thread = None
+        self.live_args = None
+        self.native = None
+        self.pipeline_lock = threading.Lock()
+        self.window_started = self.window_arrival = self.voice_last_active = None
+        self.native_latency = {}
+        threading.Thread(target=self._stop_capture_on_shutdown, name="capture-shutdown", daemon=True).start()
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
             try:
@@ -125,6 +135,7 @@ class Engine:
             "trigger_input": "speech" if self.speech else "clap", "denoise": True,
             "transport_format": "pcm16", "format_available": False, "format_active": None,
             "acoustic_mode": "solo", "ws_port": None,
+            "pipeline": "python", "native_available": mode == "live" and native_available(), "latency": None,
         }
 
     def set_acoustic_feed(self, feed):
@@ -166,6 +177,8 @@ class Engine:
             "denoise": snap["denoise"],
             "ws_port": snap["ws_port"],
             "status": snap["status"],
+            "pipeline": snap.get("pipeline", "python"),
+            "native_available": snap.get("native_available", False),
         }
 
     def handle_ws_command(self, request):
@@ -191,6 +204,9 @@ class Engine:
                 self.clap_direction = None
                 self.speech_until = 0.
             return {**self.ws_status(), "_broadcast": True}
+        if cmd in ("set_pipeline", "pipeline"):
+            self.set_pipeline(str(request.get("pipeline", "")).strip().lower())
+            return {**self.ws_status(), "_broadcast": True}
         if cmd in ("get_state", "status", "ping"):
             return self.ws_status()
         raise ValueError(f"unsupported command type: {cmd!r}")
@@ -205,10 +221,14 @@ class Engine:
             return
         if telemetry_only is None:
             telemetry_only = self._telemetry_only_windows() and direction is None and event is None
+        latency = self._latency_fields(event)
+        tagged = {"pipeline": self.state.get("pipeline", "python"), "latency": latency}
+        if extra:
+            tagged.update(extra)
         frame = build_acoustic_frame(
             self.snapshot(), direction=direction, candidates=candidates,
             player=player, event=event, speed=speed,
-            telemetry_only=telemetry_only, extra=extra)
+            telemetry_only=telemetry_only, extra=tagged)
         feed.publish(frame, cache=event is None)
 
     def update(self, **values):
@@ -349,6 +369,8 @@ class Engine:
 
     def on_window(self, window):
         audio, phase, origin = window
+        self.window_started = time.monotonic()
+        arrival = self.window_arrival or self.window_started
         with self.lock:
             use_denoise = self.state["denoise"]
             noise = self.noise_spectrum if use_denoise and not self.deadline else None
@@ -381,6 +403,8 @@ class Engine:
                 sensitive=sensitivity == "high" or trigger_input == "speech",
             )
             self.state["source"] = active
+            if active == "active":
+                self.voice_last_active = arrival
             if active in ("learning", "quiet") and not self.deadline:
                 self.noise_spectrum = (profile if self.noise_spectrum is None else
                                        .91 * self.noise_spectrum + .09 * profile)
@@ -492,33 +516,169 @@ class Engine:
             self.clap_direction = None
             self.speech_until = 0.
 
+    # ------------------------------------------------------------------ pipeline switching + latency
+    def _note_arrival(self, instant):
+        self.window_arrival = instant
+
+    def _stop_capture_on_shutdown(self):
+        self.stop.wait()
+        self.capture_stop.set()
+        with self.pipeline_lock:
+            if self.native is not None:
+                self.native.close()
+                self.native = None
+
+    def _latency_fields(self, event=None):
+        now = time.monotonic()
+        if self.state.get("pipeline") == "cpp":
+            latency = dict(self.native_latency)
+        else:
+            latency = {"hop_ms": 128.0, "window_ms": 256.0}
+            if self.window_started is not None:
+                latency["proc_ms"] = round((now - self.window_started) * 1000, 2)
+            if self.window_arrival is not None:
+                latency["age_ms"] = round((now - self.window_arrival) * 1000, 2)
+            if event == "speech" and self.voice_last_active is not None:
+                latency["keyword_ms"] = round((now - self.voice_last_active) * 1000, 2)
+        self.state["latency"] = latency
+        return latency
+
+    def set_pipeline(self, name):
+        """Switch between the Python capture chain and native/xvf_core (C++). Blocks for a few seconds."""
+        if name in ("c++", "native"):
+            name = "cpp"
+        if name not in ("python", "cpp"):
+            raise ValueError("pipeline must be 'python' or 'cpp'")
+        if self.mode != "live" or self.live_args is None:
+            raise ValueError("the pipeline can only be switched during live capture")
+        if name == "cpp" and not native_available():
+            raise ValueError("native/build/xvf_core is not built on this machine")
+        with self.pipeline_lock:
+            if name == self.state["pipeline"]:
+                return
+            self.update(status=f"switching to the {'C++' if name == 'cpp' else 'Python'} pipeline", boards=[False, False])
+            if name == "cpp":
+                self.capture_stop.set()
+                if self.capture_thread is not None:
+                    self.capture_thread.join(timeout=6)
+                self._reset_live_state()
+                args = self.live_args
+                self.native = NativeRunner(
+                    self._on_native, serial=getattr(args, "serial", None),
+                    spi_device=getattr(args, "spi_device", "/dev/spidev0.0"),
+                    spi_speed=getattr(args, "spi_speed", 8_000_000),
+                    gpiochip=getattr(args, "spi_gpiochip", "/dev/gpiochip0"),
+                    handshake_line=getattr(args, "spi_handshake_line", 105),
+                    array=getattr(args, "array", None), offset=self.offset, denoise=self.state["denoise"])
+                self.update(pipeline="cpp")
+            else:
+                if self.native is not None:
+                    self.native.close()
+                    self.native = None
+                self._reset_live_state()
+                self.update(pipeline="python")
+                self.capture_stop.clear()
+                threading.Thread(target=self.start_live, args=(self.live_args,), name="capture", daemon=True).start()
+
+    def _reset_live_state(self):
+        with self.lock:
+            self.tracker = DirectionTracker()
+            self.activity = SoundActivity()
+            self.noise_spectrum = None
+            self.last_direction = 0.
+            self.speech_until = 0.
+            self.window_started = self.window_arrival = self.voice_last_active = None
+            self.native_latency = {}
+            self.state.update(azimuth=None, elevation=None, score=None, candidates=[], source="learning",
+                              level_dbfs=None, noise_floor_dbfs=None, latency=None)
+
+    def _on_native(self, message, received):
+        kind = message.get("t")
+        if kind == "win":
+            latency = dict(message.get("lat") or {})
+            with self.lock:
+                self.state["windows"] += 1
+                self.state["level_dbfs"] = message.get("level_dbfs")
+                self.state["noise_floor_dbfs"] = message.get("noise_floor_dbfs")
+                self.state["source"] = message.get("source", "quiet")
+                self.state["candidates"] = list(message.get("candidates") or [])
+                direction = message.get("direction")
+                if direction:
+                    self.state.update(azimuth=direction.get("azimuth"), elevation=direction.get("elevation"),
+                                      score=direction.get("score"))
+                    self.last_direction = received
+                self.last_audio = received
+                self.native_latency = latency
+            self._publish_acoustic()
+        elif kind == "event" and message.get("event") == "speech":
+            direction = message.get("direction")
+            with self.lock:
+                if self.state["trigger_input"] != "speech" or self.deadline:
+                    return
+                self.state["speech_attempts"] += 1
+                self.speech_matched = direction is not None
+                self.speech_direction = direction
+                if direction is not None:
+                    self.state["speech_count"] += 1
+                self.speech_until = time.monotonic() + 1.8
+                self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
+            if direction is not None and not self._telemetry_only_windows():
+                self._publish_acoustic(direction=direction, candidates=[], event="speech")
+        elif kind == "status":
+            if "boards" in message:
+                transport = {k: message[k] for k in ("spi_crc_errors", "spi_queue_drops", "wifi_mbps", "wifi_bytes",
+                                                     "wifi_datagrams", "wifi_records", "wifi_missing", "spi_speed_hz")
+                             if k in message}
+                self.signal_status(message["boards"], message.get("gaps", 0), message.get("skips", 0),
+                                   dict(transport, transport="spi-native", format_available=True, format_active="pcm16"))
+            elif message.get("status"):
+                self.update(status=message["status"])
+        elif kind in ("fatal", "exit"):
+            error = message.get("error") or f"xvf_core exited ({message.get('code')})"
+            print("Native pipeline:", error, flush=True)
+            self.update(status=f"C++ pipeline stopped: {error}. Back to Python.", error=True)
+            # fall back to the Python chain so the array keeps working
+            threading.Thread(target=self._native_fallback, daemon=True).start()
+        elif kind == "log":
+            print("xvf_core:", message.get("msg"), flush=True)
+
+    def _native_fallback(self):
+        try:
+            if self.state["pipeline"] == "cpp" and not self.stop.is_set():
+                self.set_pipeline("python")
+        except ValueError as exc:
+            print("Native fallback:", exc, flush=True)
+
     def start_live(self, args):
         link = None
+        self.live_args = args
+        self.capture_thread = threading.current_thread()
         try:
             if getattr(args, "spi", False):
                 link = prepare_esp_spi(
-                    args.serial, lambda status: self.update(status=status), self.stop,
+                    args.serial, lambda status: self.update(status=status), self.capture_stop,
                     compact=self.state["transport_format"] == "pcm16",
                 )
                 self.update(status="等待 ESP32 SPI 音频")
                 receive_spi(
-                    link, self.stop, self.on_window, self.signal_status, self.reset_reference,
+                    link, self.capture_stop, self.on_window, self.signal_status, self.reset_reference,
                     lambda: self.state["transport_format"],
                     device=getattr(args, "spi_device", "/dev/spidev0.0"),
                     speed_hz=getattr(args, "spi_speed", 8_000_000),
                     handshake_chip=getattr(args, "spi_gpiochip", "/dev/gpiochip0"),
                     handshake_line=getattr(args, "spi_handshake_line", 105),
+                    on_arrival=self._note_arrival,
                 )
                 return
             host = args.host
             if host is None:
                 link, host = prepare_esp(
-                    args.serial, lambda status: self.update(status=status), self.stop,
+                    args.serial, lambda status: self.update(status=status), self.capture_stop,
                     wifi_ssid=getattr(args, "wifi_ssid", None),
                     wifi_password=getattr(args, "wifi_password", None),
                 )
             self.update(status="等待 ESP32 音频")
-            receive(host, self.stop, self.on_window, self.signal_status, self.reset_reference,
+            receive(host, self.capture_stop, self.on_window, self.signal_status, self.reset_reference,
                     lambda: self.state["transport_format"])
         except InterruptedError:
             pass
