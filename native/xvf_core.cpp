@@ -8,7 +8,7 @@
 //
 // app.py starts this program when the pipeline is switched to "cpp" and relays its output to the WebSocket.
 // Output: one JSON object per UDP datagram to 127.0.0.1:--udp (see native/README.md). Input: lines on stdin
-// ("quit", "offset <samples>", "denoise 0|1").
+// ("quit", "offset <samples>", "denoise 0|1", "multi 0|1", "calibrate").
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -418,6 +418,30 @@ struct Localizer {
       for (int t = 0; t < FFT_SIZE; t++) row[t] = full[(t + FFT_SIZE / 2) % FFT_SIZE].real() * scale;   // fftshift
     }
     return true;
+  }
+
+  // localize.reference_offset: with the source at the middle plane, vertically matched mics are equidistant, so
+  // their GCC peak is the boards' relative delay. Returns the window's vote, or nullopt.
+  std::optional<double> reference_offset(const std::vector<double> &corr, double phase) const {
+    const int maximum = 14 * OVERSAMPLE, center = FFT_SIZE / 2, len = 2 * maximum + 1;
+    std::vector<double> votes;
+    for (int q = 0; q < NPAIR; q++) {
+      if (!cross[q] || std::hypot(pos[pi[q]][0] - pos[pj[q]][0], pos[pi[q]][1] - pos[pj[q]][1]) >= .002) continue;
+      const double *band = &corr[(size_t)q * FFT_SIZE + center - maximum];
+      int peak = (int)(std::max_element(band, band + len) - band);
+      if (!(0 < peak && peak < len - 1) || band[peak] < .32) continue;
+      bool ambiguous = false;
+      for (int t = 0; t < len; t++) if (std::abs(t - peak) >= 3 * OVERSAMPLE && band[t] > .88 * band[peak]) { ambiguous = true; break; }
+      if (ambiguous) continue;
+      double l = band[peak - 1], top = band[peak], r = band[peak + 1], curv = l - 2 * top + r;
+      double frac = curv != 0 ? .5 * (l - r) / curv : 0;
+      votes.push_back((peak + frac - maximum) / OVERSAMPLE + phase);
+    }
+    if (votes.size() < 3) return std::nullopt;
+    std::vector<double> v = votes; std::sort(v.begin(), v.end());
+    double mid = v.size() % 2 ? v[v.size() / 2] : .5 * (v[v.size() / 2 - 1] + v[v.size() / 2]);
+    int near = 0; for (double x : votes) near += std::fabs(x - mid) <= .35;
+    return near >= 3 ? std::optional<double>(mid) : std::nullopt;
   }
 
   Estimate direction(const std::vector<double> &corr, double phase, std::optional<double> offset) {
@@ -991,6 +1015,60 @@ struct MultiSource {
   }
 };
 
+// one recognizer thread per separated output: two Vosk decoders plus localization don't fit one core's 64 ms hop
+struct SpotWorker {
+  struct Chunk { std::vector<float> pcm; Estimate dir; std::string beams; double arrival; double tw;
+                 std::vector<std::pair<double, Estimate>> recent; };          // mono: the phrase's windows instead of a beam
+  VoskSpotter sp; int beam = 0; bool mono = false; std::atomic<double> usedUntil{-1e9}; std::thread th; std::mutex m; std::condition_variable cv; std::deque<Chunk> q; bool stop = false;
+  static inline std::mutex firedM; static inline std::map<std::string, double> lastFired;
+  void push(Chunk &&c) {
+    { std::lock_guard<std::mutex> g(m);
+      q.push_back(std::move(c));
+      size_t n = 0; for (auto &x : q) n += x.pcm.size();
+      while (n > (size_t)RATE && q.size() > 1) { n -= q.front().pcm.size(); q.pop_front(); }   // never more than 1 s behind
+    }
+    cv.notify_one();
+  }
+  void start() { th = std::thread([this] { run(); }); }
+  void finish() { if (th.joinable()) { { std::lock_guard<std::mutex> g(m); stop = true; } cv.notify_one(); th.join(); } }
+  // one talker: the direction comes from the phrase's own windows (lenient speech_events rules)
+  void run_mono(Chunk &c, double tk) {
+    auto fired = sp.feed(c.pcm);
+    if (fired.empty()) return;
+    std::vector<Estimate> est5; double used = usedUntil;
+    for (auto &r : c.recent) if (r.first > used) est5.push_back(r.second);
+    auto d = stable_direction(est5);
+    for (auto &kw : fired) {
+      double kwMs = (now_s() - c.arrival) * 1000, decMs = (now_s() - tk) * 1000;
+      emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk\",\"keyword\":\"" + esc(kw) + "\",\"direction\":" +
+           (d ? est_json(*d, false) : std::string("null")) + ",\"windows\":" + std::to_string(est5.size()) +
+           ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}");
+    }
+    usedUntil = c.tw;     // the next keyword (maybe the other player) gets its own windows, not this phrase's
+  }
+  void run() {
+    for (;;) {
+      Chunk c;
+      { std::unique_lock<std::mutex> g(m); cv.wait(g, [&] { return stop || !q.empty(); }); if (stop) return; c = std::move(q.front()); q.pop_front(); }
+      double tk = now_s();
+      if (mono) { run_mono(c, tk); continue; }
+      for (auto &kw : sp.feed(c.pcm)) {
+        {
+          // a loud talker leaks into the other output: the same word twice within 0.6 s counts once
+          std::lock_guard<std::mutex> g(firedM);
+          auto it = lastFired.find(kw);
+          if (it != lastFired.end() && c.tw - it->second < .6) continue;
+          lastFired[kw] = c.tw;
+        }
+        double kwMs = (now_s() - c.arrival) * 1000, decMs = (now_s() - tk) * 1000;
+        emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk-multi\",\"beam\":" + std::to_string(beam) + ",\"keyword\":\"" + esc(kw) +
+             "\",\"direction\":" + est_json(c.dir, false) + ",\"beams\":" + c.beams +
+             ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}");
+      }
+    }
+  }
+};
+
 // ------------------------------------------------------------------ main loop
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
@@ -1014,6 +1092,7 @@ static void process_selftest(const Args &a) {
     printf(",\"uncal\":%s,\"cal\":%s,\"measure_ms\":%s,\"direction_ms\":%s", est_json(e1, true).c_str(), est_json(e2, true).c_str(),
            num((t1 - t0) * 1000, 2).c_str(), num((t2 - t1) * 1000, 2).c_str());
   }
+  if (okc) { auto ref = L.reference_offset(corr, 0); printf(",\"ref\":%s", ref ? num(*ref, 4).c_str() : "null"); }
   printf("}\n");
 }
 
@@ -1078,12 +1157,12 @@ int main(int argc, char **argv) {
   g_sock = socket(AF_INET, SOCK_DGRAM, 0); g_dest.sin_family = AF_INET; g_dest.sin_port = htons(a.udp); g_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
   Localizer L(a.array);
-  Kws kws; VoskSpotter vosk; bool kwsOk = false; std::string kwsWhat;
+  Kws kws; SpotWorker monoW; VoskSpotter &vosk = monoW.sp; bool kwsOk = false; std::string kwsWhat;
   if (a.engine == "vosk" && !a.voskModel.empty()) { kwsOk = vosk.init(a.voskModel, a.words); kwsWhat = kwsOk ? "Vosk partial results" : vosk.error; }
   else if (!a.kws.empty()) { kwsOk = kws.init(a.kws, a.keywords); kwsWhat = kwsOk ? "sherpa-onnx spotter" : kws.error; }
   else kwsWhat = "off";
-  MultiSource ms(L); VoskSpotter sep[2]; bool sepOk = false;
-  if (kwsOk && a.engine == "vosk") sepOk = sep[0].init_shared(vosk, a.words) && sep[1].init_shared(vosk, a.words);
+  MultiSource ms(L); SpotWorker sep[2]; bool sepOk = false;
+  if (kwsOk && a.engine == "vosk") sepOk = sep[0].sp.init_shared(vosk, a.words) && sep[1].sp.init_shared(vosk, a.words);
   logmsg("native pipeline: hop %d samples (%.0f ms), keyword: %s", HOP, HOP * 1000.0 / RATE, kwsWhat.c_str());
 
   emit("{\"t\":\"status\",\"status\":\"checking the ESP32 and both boards\"}");
@@ -1094,11 +1173,13 @@ int main(int argc, char **argv) {
   SpiReader rdr;
   if (!rdr.open_dev(a.spidev.c_str(), a.chip.c_str(), a.line, a.speed, err)) { emit("{\"t\":\"fatal\",\"error\":\"" + esc(err) + "\"}"); close(sfd); return 1; }
   rdr.start();
+  if (sepOk) for (int b = 0; b < 2; b++) { sep[b].beam = b; sep[b].start(); }   // after the early-exit paths
+  if (kwsOk && a.engine == "vosk") { monoW.mono = true; monoW.start(); }
   { std::string m = "\nSPIAUDIO 16\n"; if (write(sfd, m.data(), m.size()) < 0) {} }
   emit("{\"t\":\"status\",\"status\":\"receiving SPI audio (native)\"}");
 
   // stdin commands
-  std::atomic<bool> quit{false}; std::mutex cmdm; std::optional<double> offset = a.offset; bool denoise = a.denoise, multi = a.multi;
+  std::atomic<bool> quit{false}; std::mutex cmdm; std::optional<double> offset = a.offset; bool denoise = a.denoise, multi = a.multi; double calibrateUntil = 0;
   std::thread stdin_th([&] {
     std::string ln; char c;
     while (!quit && read(0, &c, 1) == 1) {
@@ -1108,6 +1189,7 @@ int main(int argc, char **argv) {
       else if (ln.rfind("offset ", 0) == 0) { std::string v = ln.substr(7); offset = v == "none" ? std::nullopt : std::optional<double>(atof(v.c_str())); }
       else if (ln.rfind("denoise ", 0) == 0) denoise = ln.substr(8) == "1";
       else if (ln.rfind("multi ", 0) == 0) multi = ln.substr(6) == "1";
+      else if (ln == "calibrate") calibrateUntil = now_s() + 5;          // the engine collects the votes
       ln.clear();
     }
     quit = true;
@@ -1121,7 +1203,7 @@ int main(int argc, char **argv) {
   uint32_t prevSeq[2]{}; bool hasPrevSeq[2]{}; double lastPacket[2]{0, 0}, lastCounters = 0;
   std::deque<std::pair<double, Estimate>> recent;     // (time, estimate) of active windows, for the keyword direction
   long long fedUntil = -1;                              // last sample index already fed to the keyword spotter
-  bool multiWas = false; double sepAgc[2] = {1e-4, 1e-4}; std::map<std::string, double> lastFired;
+  bool multiWas = false; double sepAgc[2] = {1e-4, 1e-4};
   double agcPeak = 1e-4, kwsGainMax = a.kwsGainMax;
   std::vector<Record> recs; std::pair<double, std::vector<uint8_t>> item;
   std::vector<double> corr, profile;
@@ -1147,13 +1229,14 @@ int main(int argc, char **argv) {
           if (!windows.add(r, now, w, overflow)) continue;
           // ---------------------------------------------------------- one window (app.Engine.on_window, solo)
           double t0 = now_s();
-          std::optional<double> off; bool dn, mu;
-          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; mu = multi; }
+          std::optional<double> off; bool dn, mu; double calUntil;
+          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; mu = multi; calUntil = calibrateUntil; }
+          bool calibrating = now_s() < calUntil;      // like app.py: no denoise, no noise learning while sampling
           // two-talker mode needs the cross-board calibration (steering vectors span both boards) and Vosk
           bool useMulti = mu && sepOk && off.has_value();
           if (useMulti != multiWas) { ms.reset(); multiWas = useMulti; logmsg("two-talker separation %s", useMulti ? "on" : "off"); }
           double lv[2];
-          bool haveCorr = L.measure(w.audio, (dn && hasNoise) ? &noiseSpec : nullptr, corr, lv, profile);
+          bool haveCorr = L.measure(w.audio, (dn && hasNoise && !calibrating) ? &noiseSpec : nullptr, corr, lv, profile);
           double peak, quietLv; pcm_levels(w.audio, peak, quietLv);
           double tw = now_s();
           if (std::isfinite(levelDb)) peak = std::max(peak, levelDb - 26 * (tw - lastAudio));
@@ -1161,9 +1244,11 @@ int main(int argc, char **argv) {
           if (!std::isfinite(floorDb) || tw - lastAudio > 2) floorDb = quietLv;
           else floorDb += std::clamp(.12 * (quietLv - floorDb), -.9, .15);
           lastAudio = tw; nwin++;
-          const char *src = activity.update(lv, true, tw - lastDirection < DirectionTracker::expiry, true);
+          const char *src = activity.update(lv, !calibrating, tw - lastDirection < DirectionTracker::expiry, true);
           std::string source = src;
-          if (source == "learning" || source == "quiet") {
+          if (calibrating && source == "active" && haveCorr && tw < calUntil - .45)
+            if (auto vote = L.reference_offset(corr, w.phase)) emit("{\"t\":\"vote\",\"offset\":" + num(*vote, 4) + "}");
+          if ((source == "learning" || source == "quiet") && !calibrating) {
             if (!hasNoise) { noiseSpec = profile; hasNoise = true; }
             else for (size_t k = 0; k < noiseSpec.size(); k++) noiseSpec[k] = .91 * noiseSpec[k] + .09 * profile[k];
           }
@@ -1190,29 +1275,21 @@ int main(int argc, char **argv) {
             long long end = w.origin + WINDOW;
             long long from = (fedUntil < w.origin || fedUntil > end) ? end - HOP : fedUntil;
             if (end > from && useMulti) {
-              // two talkers: each separated output has its own recognizer; the beam gives the direction
-              double tk = now_s();
+              // two talkers: separate here, decode each output on its own thread; the beam gives the direction
               ms.feed(&w.audio[(size_t)(from - w.origin) * NCH], (size_t)(end - from), *off - w.phase, tw);
               fedUntil = end;
+              std::string beams = ms.beams_json();
               for (int b = 0; b < 2; b++) {
                 std::vector<float> &x = ms.out[b]; double pk = 0;
+                if (x.empty()) continue;
                 for (float v : x) pk = std::max(pk, (double)std::fabs(v));
                 sepAgc[b] = std::max(pk, sepAgc[b] * pow(.5, x.size() / (3.0 * RATE)));
                 double gain = std::min(.5 / std::max(sepAgc[b], 1e-6), kwsGainMax);
                 for (auto &v : x) v = (float)std::clamp(v * gain, -1.0, 1.0);
-                auto fired = sep[b].feed(x); x.clear();
-                for (auto &kw : fired) {
-                  // a loud talker leaks into the other output: the same word twice within 0.6 s counts once
-                  auto it = lastFired.find(kw);
-                  if (it != lastFired.end() && tw - it->second < .6) continue;
-                  lastFired[kw] = tw;
-                  Estimate d; d.hasAz = d.hasEl = true; d.az = round(ms.beam[b].az * 10) / 10; d.el = round(ms.beam[b].el * 10) / 10;
-                  d.score = round(ms.beam[b].votes / (ms.beam[b].votes + 100) * 1000) / 1000;
-                  double kwMs = (now_s() - w.arrival) * 1000, decMs = (now_s() - tk) * 1000;
-                  emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk-multi\",\"beam\":" + std::to_string(b) + ",\"keyword\":\"" + esc(kw) +
-                       "\",\"direction\":" + est_json(d, false) + ",\"beams\":" + ms.beams_json() +
-                       ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}");
-                }
+                Estimate d; d.hasAz = d.hasEl = true; d.az = round(ms.beam[b].az * 10) / 10; d.el = round(ms.beam[b].el * 10) / 10;
+                d.score = round(ms.beam[b].votes / (ms.beam[b].votes + 100) * 1000) / 1000;
+                sep[b].push({std::move(x), d, beams, w.arrival, tw});
+                x.clear();
               }
             } else if (end > from) {
               // the louder board, its four mics averaged; slow AGC so quiet speech reaches the spotter's range
@@ -1227,11 +1304,16 @@ int main(int argc, char **argv) {
               agcPeak = std::max(pk, agcPeak * pow(.5, (end - from) / (3.0 * RATE)));   // peak halves every 3 s
               double gain = std::min(.5 / std::max(agcPeak, 1e-6), kwsGainMax);
               for (auto &x : mono) x = (float)std::clamp(x * gain, -1.0, 1.0);
+              fedUntil = end;
+              if (a.engine == "vosk") {
+                // decoded on its own thread so a slow Vosk result never delays localization
+                while (!recent.empty() && recent.front().first <= monoW.usedUntil) recent.pop_front();
+                monoW.push({std::move(mono), Estimate{}, "", w.arrival, tw, {recent.begin(), recent.end()}});
+                continue;
+              }
               double tk = now_s();
               std::vector<std::string> fired;
-              if (a.engine == "vosk") fired = vosk.feed(mono);
-              else if (auto k = kws.feed(mono); !k.empty()) fired.push_back(k);
-              fedUntil = end;
+              if (auto k = kws.feed(mono); !k.empty()) fired.push_back(k);
               for (auto &kw : fired) {
                 std::vector<Estimate> est5; for (auto &r : recent) est5.push_back(r.second);
                 auto d = stable_direction(est5);
@@ -1259,5 +1341,7 @@ int main(int argc, char **argv) {
   }
   { std::string m = "\nPAUSE\n"; if (write(sfd, m.data(), m.size()) < 0) {} }
   close(sfd);
+  for (auto &wk : sep) wk.finish();
+  monoW.finish();
   return 0;
 }

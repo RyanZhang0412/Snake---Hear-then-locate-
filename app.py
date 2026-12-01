@@ -84,6 +84,7 @@ class Engine:
         self.previous_calibration_saved = False
         self.deadline = 0.
         self.votes = []
+        self.undo_offset = None       # the offset a fresh calibration replaced, for "calibrate_undo"
         self.activity = SoundActivity()
         self.tracker = DirectionTracker()
         self.noise_spectrum = None
@@ -213,6 +214,9 @@ class Engine:
         if cmd == "calibrate":
             started = self.start_reference()
             return {**self.ws_status(), "started": started, "_broadcast": True}
+        if cmd == "calibrate_undo":
+            undone = self.undo_calibration()
+            return {**self.ws_status(), "undone": undone, "_broadcast": True}
         if cmd == "reset":
             with self.lock:
                 self.tracker = DirectionTracker()
@@ -238,7 +242,10 @@ class Engine:
         if telemetry_only is None:
             telemetry_only = self._telemetry_only_windows() and direction is None and event is None
         latency = self._latency_fields(event)
-        tagged = {"pipeline": self.state.get("pipeline", "python"), "latency": latency}
+        tagged = {"pipeline": self.state.get("pipeline", "python"), "latency": latency,
+                  "calibration": self.state.get("calibration"), "calibration_votes": len(self.votes),
+                  "offset_samples": self.state.get("offset_samples"),
+                  "undo_offset": None if self.undo_offset is None else round(self.undo_offset, 3)}
         if extra:
             tagged.update(extra)
         frame = build_acoustic_frame(
@@ -342,7 +349,9 @@ class Engine:
     def start_reference(self):
         with self.lock:
             if (self.mode != "live" or not all(self.state["boards"])
-                    or self.deadline or self.activity.floor is None
+                    or self.deadline
+                    # the C++ pipeline runs its own activity detector; the Python one isn't fed then
+                    or (self.native is None and self.activity.floor is None)
                     or len(self.model.calibration_pairs) < 3):
                 return False
             self.previous_offset = self.offset
@@ -355,6 +364,10 @@ class Engine:
             self.clap_direction = None
             self.speech_until = 0.
             self.state.update(calibration="sampling", offset_samples=None, calibration_saved=False)
+            if self.native is not None:
+                # xvf_core samples the middle-plane votes for 5 s; finish_reference() decides like in Python
+                self.native.command("offset none")
+                self.native.command("calibrate")
             return True
 
     def finish_reference(self):
@@ -363,6 +376,7 @@ class Engine:
             median = float(np.median(self.votes))
             support = [v for v in self.votes if abs(v - median) <= .22]
             if len(support) >= max(6, .72 * len(self.votes)):
+                self.undo_offset = self.previous_offset
                 self.offset = float(np.median(support))
                 self.previous_offset = None
                 self.previous_calibration_saved = False
@@ -374,6 +388,7 @@ class Engine:
                 self.votes = []
                 if self.calibration_path is not None:
                     save_calibration(self.calibration_path, self.offset, self.model.gap_cm)
+                self._push_native_offset()
                 return
         if self.previous_offset is not None:
             self.offset = self.previous_offset
@@ -382,6 +397,24 @@ class Engine:
         self.previous_offset = None
         self.previous_calibration_saved = False
         self.state["calibration"] = "retry"
+        self._push_native_offset()
+
+    def undo_calibration(self):
+        """Put back the offset the last calibration replaced (a calibration done without a source at board height)."""
+        with self.lock:
+            if self.deadline or self.undo_offset is None:
+                return False
+            self.offset, self.undo_offset = self.undo_offset, None
+            self.state.update(calibration="calibrated", offset_samples=round(self.offset, 3), calibration_saved=False)
+            self.tracker = DirectionTracker()
+            if self.calibration_path is not None:
+                save_calibration(self.calibration_path, self.offset, self.model.gap_cm)
+            self._push_native_offset()
+            return True
+
+    def _push_native_offset(self):
+        if self.native is not None:
+            self.native.command("offset none" if self.offset is None else f"offset {self.offset:.6f}")
 
     def on_window(self, window):
         audio, phase, origin = window
@@ -628,6 +661,10 @@ class Engine:
                 self.native_latency = latency
             beams = message.get("beams")
             self._publish_acoustic(extra={"beams": beams} if beams else None)
+        elif kind == "vote":
+            with self.lock:
+                if self.deadline and isinstance(message.get("offset"), (int, float)):
+                    self.votes.append(float(message["offset"]))
         elif kind == "event" and message.get("event") == "speech":
             direction = message.get("direction")
             keyword = message.get("keyword") or "snake"
