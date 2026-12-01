@@ -68,6 +68,8 @@ def main():
     for path, spec, start, gain in talkers:
         az, el = map(float, spec.split(","))
         x = read_wav(path)
+        if not np.any(x):          # a silent placeholder talker (e.g. to test one voice in noise)
+            continue
         x = x / np.sqrt(np.mean(x ** 2)) * 10 ** (gain / 20)
         x = np.r_[np.zeros(int(start * RATE)), x][:n]
         mix += place(x, unit(az, el), positions, a.offset, n)
