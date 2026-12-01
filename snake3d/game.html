@@ -320,9 +320,11 @@ const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
 // With microphones the keyword picks the snake, so the snakes are named after what to say (multiplayer_config.json)
 const KEYWORDS = { p1: "snake", p2: "rocket" };
 function keywordNames() {
-  const on = cfg.input === "audio" && !(cfg.players === 2 && cfg.mp === "coop");
+  const on = cfg.input === "audio";
   NAMES.p1 = on ? `"${KEYWORDS.p1.toUpperCase()}"` : "Player 1";
   NAMES.p2 = on ? `"${KEYWORDS.p2.toUpperCase()}"` : "Player 2";
+  // spoken Bond: one snake, any of the words pulls it towards whoever said it
+  NAMES.team = on ? `"${KEYWORDS.p1.toUpperCase()}" / "${KEYWORDS.p2.toUpperCase()}"` : "Team";
   return on;
 }
 async function loadKeywords() {
@@ -494,7 +496,12 @@ function audSource(text, cls) { $("asrc").textContent = text; $("asrc").classNam
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
 const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
 let audKwMs = null;
+let bondSwitched = false;
 function audPipeline(name, available, status) {
+  // spoken Bond needs the C++ two-talker separation: switch once when the game starts in that mode
+  if (cfg.players === 2 && cfg.mp === "coop" && cfg.input === "audio" && name === "python" && available && !bondSwitched) {
+    bondSwitched = true; setPipeline("cpp");
+  }
   $("pp-python").classList.toggle("on", name === "python"); $("pp-cpp").classList.toggle("on", name === "cpp");
   if (available === false) $("pp-cpp").disabled = true;
   if (status && /switching|stopped/i.test(status)) $("alat").textContent = status;
@@ -562,6 +569,15 @@ function audPanelUpdate(msg) {
     audKey = { az, el, t: now };
     if (msg.event === "speech") $("akw").textContent = `heard "Snake" at ${fmtAz(az)}`;
   } else $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
+  if (msg.event === "coop_word") {
+    // spoken Bond: one mark per voice in the vector sum; the sphere's main dot is the resultant
+    const list = (msg.contributors || []).map(c => ({ azimuth: c.azimuth, elevation: c.elevation, number: (c.keyword || "?")[0].toUpperCase(),
+                                                       color: css(COLORS.team) }));
+    audMark = { until: now + 2500, list };
+    const who = (msg.contributors || []).map(c => `"${c.keyword}" ${fmtAz(c.azimuth)} ${Math.round(c.share * 100)}%`).join(" + ");
+    $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going` : `${who} → ${fmtAz(az)}`;
+    if (msg.cancelled) audKey = { az: audKey.az, el: audKey.el, t: now };
+  }
   if (msg.event === "keyword" || msg.event === "coop_clap") {
     const pl = msg.player || 1;
     audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: msg.event === "keyword" ? pl : "•",
@@ -576,7 +592,7 @@ function audPanelUpdate(msg) {
     audBeams.list.map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })));
   audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
-  if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : "KEYWORD", "tracking");
+  if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : msg.event === "coop_word" ? "BOND" : "KEYWORD", "tracking");
   else audSource((msg.source || "—").toUpperCase(), msg.source === "tracking" ? "" : msg.source);
   const pos = db => Math.max(0, Math.min(100, (db + 90) / 70 * 100));   // -90 .. -20 dBFS across the bar
   if (Number.isFinite(msg.level_dbfs)) { $("alev").style.width = pos(msg.level_dbfs) + "%"; $("adb").textContent = `${msg.level_dbfs.toFixed(0)} dBFS`; }
@@ -606,7 +622,8 @@ function audioInput(msg) {
   // turn the direction half a circle about the vertical axis (left/right and front/back swap, height stays).
   if (v && ($("usbfacing")?.checked ?? Q.get("usb") !== "screen")) v = [-v[0], -v[1], v[2]];
   const pid = cfg.players === 2 && String(msg.player ?? 1).replace("p", "") === "2" ? "p2" : "p1";
-  // Steer only on recognized events: "Snake" (solo), a player's keyword (duel) or a registered clap batch (bond).
+  // Steer only on recognized events: "Snake" (solo), a player's keyword (duel) or the spoken Bond resultant
+  // (coop_word, already the loudness-weighted sum of every voice in the last second; cancelled ones carry no dir).
   // Continuous frames track any sound in the room; they steer only with "follow any sound" ticked (debugging).
   const followAny = $("anysound")?.checked;
   if (msg.event || followAny) drive(pid, v, followAny && !msg.event && Number.isFinite(msg.level) ? msg.level : null);
@@ -684,7 +701,7 @@ function settingsUI() {
     <div class="mono" id="camstat">starting camera...</div>`;
   else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
     <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button><br>
-    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : `Say <b>"${KEYWORDS.p1}"</b> or <b>"${KEYWORDS.p2}"</b> (shown above each score) from where you want your snake to go.`}<br>
+    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? `Everyone says <b>"${KEYWORDS.p1}"</b> or <b>"${KEYWORDS.p2}"</b> from where they stand. Words in the same second add up, louder pulls harder; opposite voices cancel. Runs on the C++ pipeline.` : `Say <b>"${KEYWORDS.p1}"</b> or <b>"${KEYWORDS.p2}"</b> (shown above each score) from where you want your snake to go.`}<br>
     speed <input type="range" id="aspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vaspeed">0.7</span> m/s<br>
     <label><input type="checkbox" id="anysound"> follow any sound (debug)</label><br>
     <label><input type="checkbox" id="usbfacing" ${Q.get("usb") === "screen" ? "" : "checked"}> array USB-C side faces the players</label>
@@ -731,7 +748,7 @@ addEventListener("keyup", e => { keysDown.delete(e.code); });
 function buildHud() {
   const say = keywordNames();
   $("players").innerHTML = ids.map(id => `<div class="plate" id="hud-${id}"><span class="gem" data-color="${css(COLORS[id])}"></span>` +
-    (say && id !== "team" ? `say <span class="kw">${NAMES[id]}</span>` : NAMES[id]) +
+    (say ? `say <span class="kw">${NAMES[id]}</span>` : NAMES[id]) +
     ` <b id="sc-${id}">${world?.snakes.get(id)?.score ?? 0}</b><span class="sp" id="sp-${id}"></span></div>`).join("");
   // inline style attributes are blocked by the server's CSP; setting the property from script is allowed
   document.querySelectorAll("#players .gem").forEach(g => { g.style.background = g.dataset.color; });
