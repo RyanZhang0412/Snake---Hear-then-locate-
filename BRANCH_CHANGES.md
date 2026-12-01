@@ -7,14 +7,29 @@ This manifest compares the integration against Ryan's `main` at `b2d109b77cf7ad5
 | Status relative to the base | Count |
 | --- | ---: |
 | Existing files modified | 4 |
-| New extension files | 26 |
+| New extension files | 27 |
 | Existing team 3D files imported unchanged | 50 |
 | Added Chinese README, README archive, and this manifest | 3 |
 | Existing files deleted | 0 |
 
 The 50 3D files are existing Ryan/team work from `lidar-snake-3d` commit `4eb2776f30641d5b62f3a3a0b2a96a335ca2b7ac`. Importing them makes the room and engine available alongside the newer audio code. Their Git blob identities are listed below so they are distinguishable from the new multiplayer work.
 
-The 26 extension files originated in Boyu's `multiplayer-prototype` at `1d2837f4a8a19757797057e8f8fe88022a7a567f`. This integration updates the runner/launchers, navigation, functional mode names, HTTP compatibility tests, and documentation. See the [README code map](README.md#7-file-and-code-change-map) for the functions in each file.
+The original 26 extension files originated in Boyu's `multiplayer-prototype` at `1d2837f4a8a19757797057e8f8fe88022a7a567f`. The visual integration adds `snake3d/multiplayer_renderer.js` as the 27th. See the [README code map](README.md#7-file-and-code-change-map) for the functions in each file.
+
+## Yiduo visuals with Boyu's multiplayer controls
+
+The visual source is [Yiduo's published game.html](https://github.com/YiduoL/Acoustic-Snake/blob/b03da67a961ee16cec85731a83d50ca03dd84542/game.html). Its warm point cloud, stone floor, cartoon lighting, outlines, and gems are adapted to the existing multiplayer world. The card menu and floating controls use the same brown-and-gold visual direction. Existing DSP, source maps, and the base `snake3d.js` engine retain their prior contents.
+
+| File changed in this update | Concrete change |
+| --- | --- |
+| `snake3d/multiplayer_renderer.js` (new) | Independent WebGL2 renderer for the existing world; supports all current snake IDs, reset and resource disposal; uses the engine's object IDs for collected-object visuals. |
+| `snake3d/multiplayer.html` | Card mode menu, floating HUD and controls, preserving registration, simulated inputs, recording replay, and original-game links. |
+| `snake3d/multiplayer.css` | Brown-and-gold theme, full-window arena, responsive overlays, and foldable controls. |
+| `snake3d/multiplayer.js` | Imports the renderer; connects both menus to the existing mode API; holds movement during menus and pending actions. An actual failed poll triggers the existing reconnect protection, so successful slow actions are not discarded as stale controls. |
+| `tests/test_multiplayer_http.py` | Verifies all four JavaScript modules, including the new renderer, are served with matching content and JavaScript MIME. |
+| `README.md`, `README.zh-CN.md`, `BRANCH_CHANGES.md` | Visual provenance, exact changed files, entry point, gameplay, and deployment distinction. |
+
+Cooperative mode still combines up to ten registered clap directions into one shared snake. Keyword competition still routes a recognized word to its independent snake in the common room. The visual port does not add Duel tail-biting, swallowing, or room partitions. The separately published Yiduo GitHub Pages site is not changed by this branch update.
 
 ## Modified existing files
 
@@ -47,6 +62,7 @@ The 26 extension files originated in Boyu's `multiplayer-prototype` at `1d2837f4
 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | Boyu multiplayer extension; see README for its functions. |
 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | Boyu multiplayer extension; see README for its functions. |
 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | Boyu multiplayer extension; see README for its functions. |
+| [snake3d/multiplayer_renderer.js](snake3d/multiplayer_renderer.js) | Visual adaptation of Yiduo's game.html to Boyu's existing multiplayer world. |
 | [snake3d/tests/test_multiplayer_rules.mjs](snake3d/tests/test_multiplayer_rules.mjs) | Boyu multiplayer extension; see README for its functions. |
 | [tests/test_audio_file.py](tests/test_audio_file.py) | Boyu multiplayer extension; see README for its functions. |
 | [tests/test_audio_replay.py](tests/test_audio_replay.py) | Boyu multiplayer extension; see README for its functions. |

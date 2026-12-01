@@ -30,6 +30,25 @@
 
 这些改动位于 **multiplayer 分支**，无需更新作为来源的 `main` 或 `lidar-snake-3d` 分支。原始根目录 README 按字节原样保存在 [README-original-main.md](README-original-main.md)。[BRANCH_CHANGES.md](BRANCH_CHANGES.md) 提供完整、准确的集成文件清单。
 
+### Yiduo 视觉整合
+
+多人页面采用 Yiduo 的棕金配色卡片菜单、浮动控制面板和风格化三维画面。视觉来源为 `YiduoL/Acoustic-Snake` 已发布的 `game.html`，对应提交 `b03da67a961ee16cec85731a83d50ca03dd84542`。[Yiduo 原始页面代码](https://github.com/YiduoL/Acoustic-Snake/blob/b03da67a961ee16cec85731a83d50ca03dd84542/game.html)
+
+页面入口为 `snake3d/multiplayer.html`。在卡片菜单选择 **Cooperative** 或 **Keyword competition** 后进入游戏。打开菜单会暂停移动，浮动控制面板可以折叠。`multiplayer.js` 继续通过已有 HTTP 接口读取状态和事件、注册玩家及切换模式。新增的 `multiplayer_renderer.js` 通过 `reset()` 和 `render()` 实现视觉渲染。
+
+现有 Python DSP 算法、原始 LiDAR 地图和基础游戏引擎按原样复用。合作模式支持最多十个已注册玩家方向，通过拍手向量合成控制一条共享蛇。关键词竞技默认四条独立的蛇，共用一个房间和食物，房间不按玩家分区。蛇撞到自身会结束该玩家的本轮游戏，不同蛇可以相互穿过。本次视觉整合未引入 Yiduo Duel 的咬尾和吞蛇规则。
+
+| 在仓库根目录运行 | 命令 |
+| --- | --- |
+| 模拟演示 | `python app.py --multiplayer` |
+| 实机合作模式 | `python app.py --multiplayer --live --mode cooperative` |
+
+在线演示需要账户访问，使用明确标注的模拟输入。实机麦克风采集和 DSP 在连接硬件的本机运行。[打开在线模拟演示](https://acoustic-snake-multiplayer-boyu.boyujin747348.chatgpt.site)
+
+Yiduo 现有的 GitHub Pages 网站有独立的发布步骤。更新 Ryan 的这个 `multiplayer` 分支不会自动更新该网站。
+
+本次视觉整合已通过原有游戏引擎与多人规则检查，以及 9 项 HTTP 测试和 8 项录音回放测试。浏览器中已验证 Python 演示接口、单个玩家拍手转向、相反拍手抵消、关键词归属、模式切换、暂停与控制面板折叠。这些检查使用模拟输入；实体阵列精度和树莓派性能仍需实机测试。
+
 ## 2. 快速开始
 
 ### 无需硬件的演示
@@ -243,18 +262,24 @@ node --check snake3d/multiplayer.js
 | 12 | [Multiplayer-Live.cmd](Multiplayer-Live.cmd) | Windows 启动脚本，运行 `python app.py --multiplayer --live`。 |
 | 13 | [Multiplayer-Replay.cmd](Multiplayer-Replay.cmd) | Windows 录音回放启动脚本，接收拖入的音频文件路径并指定回放方向。 |
 | 14 | [MULTIPLAYER.md](MULTIPLAYER.md) | 详细的操作、算法、API、配置和回放参考。 |
-| 15 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | 新的可玩页面：模式选择、玩家列表、注册、分数、诊断、演示和回放控制。 |
-| 16 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | 新页面的布局和视觉样式。 |
-| 17 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | `updateState()`、`poll()`、`frame()` 和 `createRenderer()` 连接 API、控制、游戏仿真与 WebGL 渲染。 |
+| 15 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | 可玩页面，包含棕金卡片菜单、浮动控制面板、玩家列表、注册、分数、诊断、演示和回放控件。 |
+| 16 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | 棕金视觉样式、卡片菜单、浮动面板、响应式布局和控制面板折叠状态。 |
+| 17 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | `updateState()`、`poll()` 和 `frame()` 连接已有 HTTP／模式接口与游戏控制，管理菜单暂停移动和面板折叠，并调用独立渲染模块。 |
 | 18 | [snake3d/multiplayer_rules.mjs](snake3d/multiplayer_rules.mjs) | `findStarts()`、`makeMultiplayerWorld()`、`applyControl()`、`ControlCursor` 和 `winners()` 为保持不变的三维引擎提供多人适配。 |
 | 19 | [tests/test_multiplayer_core.py](tests/test_multiplayer_core.py) | 测试向量运算、振幅拟合、不确定性、噪声、校准和合成混合信号。 |
 | 20 | [tests/test_multiplayer_bridge.py](tests/test_multiplayer_bridge.py) | 测试注册、分组、归属、模式、重置和事件行为。 |
 | 21 | [tests/test_multiplayer_timing.py](tests/test_multiplayer_timing.py) | 测试按采集时间分组、分类延迟，以及注册／会话切换中的竞争条件。 |
 | 22 | [tests/test_multiplayer_speech.py](tests/test_multiplayer_speech.py) | 测试完整关键词匹配、低置信度拒绝、短句歧义和发声方向。 |
-| 23 | [tests/test_multiplayer_http.py](tests/test_multiplayer_http.py) | 测试新增端点、请求校验、原有路由兼容性，以及原版三维 HTML 内容与 CSP 兼容性。 |
+| 23 | [tests/test_multiplayer_http.py](tests/test_multiplayer_http.py) | 测试端点、请求校验、原有路由兼容性，以及原版三维 HTML 内容与 CSP 兼容性。静态资源检查覆盖游戏引擎、控制器、多人规则和新增渲染模块，校验文件字节与 JavaScript MIME。 |
 | 24 | [tests/test_audio_file.py](tests/test_audio_file.py) | 测试音频解码、瞬态候选检测、电平保留和回放计划生成。 |
 | 25 | [tests/test_audio_replay.py](tests/test_audio_replay.py) | 测试录音与控制的时序、暂停／重启，以及媒体字节范围请求。 |
 | 26 | [snake3d/tests/test_multiplayer_rules.mjs](snake3d/tests/test_multiplayer_rules.mjs) | 测试多蛇世界规则、控制、事件游标、停止行为和诊断。 |
+
+### 视觉整合新增文件
+
+| 文件 | 用途 |
+| --- | --- |
+| [snake3d/multiplayer_renderer.js](snake3d/multiplayer_renderer.js) | `createRenderer()`、`reset()` 和 `render()` 为现有游戏世界绘制 LiDAR 房间、风格化蛇、食物及视觉效果。物理运动与输入处理由控制器和游戏引擎负责。 |
 
 在新的运行程序中，`MultiplayerHandler.send_content()` 为保持原样的 `/snake3d/index.html` 和 `hand3d.html` 内联脚本及样式计算准确的 SHA-256 内容安全策略（CSP）许可，并考虑浏览器对换行符的规范化处理。它还允许这些原版页面使用本地 WebSocket 音频连接。其他页面保留默认策略。如果安装了原版可选的 MediaPipe 资源，静态文件处理程序会为 `.wasm` 和 `.task` 文件提供适当的 MIME 类型。这样可以在不改写内容的情况下提供导入的原版 HTML；这不表示原版独立音频页面已经接入新的多人控制流程。
 

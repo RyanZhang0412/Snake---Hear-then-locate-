@@ -1,4 +1,5 @@
-import { Level, step, bodyPoints } from './snake3d.js';
+import { Level, step } from './snake3d.js';
+import { createRenderer } from './multiplayer_renderer.js';
 import { PLAYER_COLORS, makeMultiplayerWorld, applyControl, stopAll, ControlCursor, winners, describeStop, describeDiagnostics } from './multiplayer_rules.mjs';
 
 const $ = id => document.getElementById(id);
@@ -10,6 +11,7 @@ let rosterKey = '', scoreKey = '', disconnected = true, lastControl = null;
 let skipRecoveryBacklog = false, awaitingFreshInput = false;
 let replayEpoch = null, replayNeedsRestart = false, pendingAudioPosition = null;
 let replayAnchor = { position: 0, received: 0 };
+let menuOpen = true;
 const selected = new Set(), demoLevels = new Map();
 
 async function request(path, body) {
@@ -46,6 +48,53 @@ function setBanner(title, subtitle = '') {
   $('banner-title').textContent = title || '';
   $('banner-subtitle').textContent = subtitle;
 }
+
+function updateMenu() {
+  const ready = Boolean(world && state && !disconnected);
+  const replay = state?.input_mode === 'replay';
+  $('menu-start').disabled = busy || !ready;
+  $('menu-start').textContent = replay ? 'Open recording' :
+    world && [...world.snakes.values()].some(snake => snake.started) && !world.over ? 'Resume game' : 'Enter the arena';
+  $('menu-input-badge').textContent = $('input-badge').textContent;
+  $('menu-input-badge').className = $('input-badge').className;
+  $('menu-status').textContent = busy ? 'Updating the game…' : !ready ? 'Connecting to the game service…' :
+    replay ? 'Recording ready. Playback begins when you press Play recording.' :
+    state.input_mode === 'demo' ? 'Demo ready. Try the game with simulated claps and keywords.' :
+    state.status || 'Microphone mode. Calibrate the array and register players before playing.';
+  $('menu-mode-description').textContent = replay ?
+    'Play your recording with its assigned direction. Detected sound transients control the speed.' :
+    state?.mode === 'competitive' ?
+    `${state.players.length} players, ${state.players.length} snakes. Your keyword selects your snake; sound direction steers it. Collect the most food in the shared room.` :
+    `${state?.players?.length || 'Up to 10'} players share one snake. Register your directions, then combine clap strengths to steer together. Equal opposing contributions stop the snake.`;
+}
+
+function setMenuOpen(open) {
+  menuOpen = open;
+  $('mode-menu').hidden = !open;
+  document.body.classList.toggle('menu-open', open);
+  document.querySelector('main').inert = open;
+  document.querySelector('.topbar').inert = open;
+  $('menu-open').setAttribute('aria-expanded', String(open));
+  if (open) {
+    updateMenu();
+    if (!$('menu-start').disabled) $('menu-start').focus({ preventScroll: true });
+  } else {
+    if (window.matchMedia('(max-width: 720px)').matches) setControlsCollapsed(true);
+    $('cv').focus({ preventScroll: true });
+  }
+}
+
+function setControlsCollapsed(collapsed) {
+  document.body.classList.toggle('controls-collapsed', collapsed);
+  $('panel-toggle').setAttribute('aria-expanded', String(!collapsed));
+  $('panel-toggle').textContent = collapsed ? 'Show controls' : 'Hide controls';
+}
+
+function openMenu() {
+  if (state?.input_mode === 'replay' && state.replay?.playing) replayAction('pause');
+  setMenuOpen(true);
+}
+
 function rebuildWorld() {
   if (!level || !state) return;
   world = makeMultiplayerWorld(level, state.mode, state.players, { pellets: 25, seed: 452 });
@@ -53,6 +102,7 @@ function rebuildWorld() {
   awaitingFreshInput = false;
   lastControl = null; $('last-input').textContent = 'No control event yet.';
   $('resultant').textContent = 'Waiting for input'; renderScores();
+  updateMenu();
 }
 
 function updateState(next) {
@@ -107,6 +157,8 @@ function updateState(next) {
   const key = JSON.stringify([state.mode, state.input_mode, state.players, state.registration?.player_id]);
   if (key !== rosterKey) { rosterKey = key; renderRoster(); }
   $('diagnostics').textContent = describeDiagnostics(state.diagnostics);
+  document.body.dataset.mode = state.mode;
+  updateMenu();
 }
 
 function renderRoster() {
@@ -188,6 +240,7 @@ function showControl(control) {
 async function mutate(action, reset = true) {
   if (busy) return;
   busy = true; generation++; notify();
+  updateMenu();
   if (reset) stopAll(world);
   document.querySelectorAll('.game-actions button,[data-mode],.demo-panel button').forEach(b => b.disabled = true);
   try {
@@ -209,13 +262,23 @@ document.querySelectorAll('[data-mode]').forEach(button => button.addEventListen
   if (state?.mode !== button.dataset.mode) mutate(() => request('/api/mp/mode', { mode: button.dataset.mode }));
 }));
 $('reset').addEventListener('click', () => mutate(() => request('/api/mp/reset', {})));
+$('menu-open').addEventListener('click', openMenu);
+$('menu-start').addEventListener('click', () => { if (!busy && world && !disconnected) setMenuOpen(false); });
+$('panel-toggle').addEventListener('click', () => {
+  setControlsCollapsed(!document.body.classList.contains('controls-collapsed'));
+});
 function togglePause() {
   if (state?.input_mode === 'replay') { replayAction(state.replay?.playing ? 'pause' : 'start'); return; }
   paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause';
 }
 $('pause').addEventListener('click', togglePause);
 document.addEventListener('keydown', event => {
-  if (event.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) { event.preventDefault(); togglePause(); }
+  if (event.key === 'Escape' && !busy && world && !disconnected) {
+    event.preventDefault();
+    if (menuOpen) setMenuOpen(false); else openMenu();
+    return;
+  }
+  if (!menuOpen && event.code === 'Space' && !['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON'].includes(document.activeElement.tagName)) { event.preventDefault(); togglePause(); }
 });
 $('demo-circle').addEventListener('click', () => mutate(async () => {
   for (let i = 0; i < state.players.length; i++) await request('/api/mp/register', { player_id: state.players[i].id, azimuth: i * 360 / state.players.length, elevation: 0 });
@@ -348,6 +411,7 @@ async function poll() {
       lastReply = performance.now(); disconnected = false;
       $('connection').textContent = state.input_mode === 'replay' ? 'Connected · audio file replay' : state.input_mode === 'demo' ? 'Connected · demo events' : 'Connected · live audio';
       $('connection').className = 'connected';
+      updateMenu();
     } catch (error) {
       if (thisGeneration === generation) {
         if (performance.now() - lastReply > 1000) holdConnection();
@@ -364,15 +428,18 @@ function holdConnection() {
   $('last-input').textContent = 'Connection interrupted. Movement is held until a fresh input arrives after reconnection.';
   $('resultant').textContent = 'Connection hold · 0.00 m/s';
   if (state?.input_mode === 'replay') { $('replay-audio').pause(); replayNeedsRestart = true; }
+  updateMenu();
 }
 
 function frame(now) {
   let dt = Math.min(0.1, Math.max(0, (now - lastFrame) / 1000)); lastFrame = now;
   if (world) {
-    if (now - lastReply > 1000) holdConnection();
+    // A menu action deliberately pauses polling. Only a failed request marks
+    // the connection lost; a slow frame or successful POST must not discard
+    // the user's new control as a reconnect backlog.
     const replay = state?.input_mode === 'replay';
     const replayRunning = !replay || (state.replay?.playing && !$('replay-audio').paused && !replayNeedsRestart);
-    if (!paused && !disconnected && replayRunning) {
+    if (!menuOpen && !busy && !paused && !disconnected && replayRunning) {
       while (dt > 1e-6) { const h = Math.min(0.02, dt); step(world, h); dt -= h; }
     }
     renderer?.render(world, now / 1000);
@@ -402,181 +469,13 @@ async function load() {
   const [voxels, points] = await Promise.all(responses.map(response => response.arrayBuffer()));
   if (voxels.byteLength !== meta.voxel.nx * meta.voxel.ny * meta.voxel.nz || points.byteLength < meta.points.n * 13) throw new Error('The LiDAR level files are incomplete.');
   level = new Level(meta, new Uint8Array(voxels));
-  renderer = createRenderer($('cv'), level, points);
+  renderer = createRenderer($('cv'), level, points, { colorOf });
   updateState(next); rebuildWorld(); poll(); requestAnimationFrame(frame);
 }
 
 // Deliberately read-only debug access for local integration checks.
-window.multiplayerDebug = { get world() { return world; }, get state() { return state; }, get cursor() { return controlCursor.cursor; }, get lastControl() { return lastControl; } };
-load().catch(error => { document.body.classList.add('fatal'); setBanner('Could not start the game', error.message); notify(error.message); console.error(error); });
-
-// Renderer below reuses the original LiDAR Snake WebGL shaders and room format.
-
-function createRenderer(canvas, level, pointBuffer) {
-  const gl = canvas.getContext('webgl2', { antialias: true });
-  if (!gl) throw new Error('This browser needs WebGL2 to display the LiDAR room.');
-// ---------------- tiny mat4 ----------------
-const M4 = {
-  mul(a, b) { const o = new Float32Array(16);
-    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; }
-    return o; },
-  persp(fov, asp, n, f) { const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
-    o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; },
-  lookAt(e, c, u) {
-    const sub = (a, b) => a.map((v, i) => v - b[i]), nrm = a => { const l = Math.hypot(...a); return a.map(v => v / l); };
-    const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    const z = nrm(sub(e, c)), x = nrm(cross(u, z)), y = cross(z, x);
-    return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, e), -dot(y, e), -dot(z, e), 1]); },
-  model(t, s, ry = 0) { const c = Math.cos(ry), n = Math.sin(ry);
-    return new Float32Array([c * s[0], 0, -n * s[0], 0, 0, s[1], 0, 0, n * s[2], 0, c * s[2], 0, t[0], t[1], t[2], 1]); },
-};
-// game frame (x right, y forward, z up) -> GL (x right, y up, z towards the viewer)
-const G = p => [p[0], p[2], -p[1]];
-
-function prog(vs, fs, attribs) {
-  const p = gl.createProgram();
-  for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
-    const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
-    gl.attachShader(p, s);
-  }
-  attribs.forEach((a, i) => gl.bindAttribLocation(p, i, a));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const nm = gl.getActiveUniform(p, i).name.replace("[0]", ""); u[nm] = gl.getUniformLocation(p, nm); }
-  return { p, u };
-}
-const PTS = prog(`#version 300 es
-in vec3 aPos; in float aLab;
-uniform mat4 uVP; uniform float uTime, uPt, uVH; uniform float uEat[64]; uniform vec3 uCtr[64];
-out vec3 vCol;
-void main() {
-  int L = int(aLab + 0.5);
-  vec3 p = vec3(aPos.x, aPos.z, -aPos.y);
-  float size = uPt, h = aPos.z;
-  if (L == 0) vCol = h < 0.06 ? vec3(0.20, 0.23, 0.28) : mix(vec3(0.28, 0.42, 0.58), vec3(0.78, 0.84, 0.92), clamp(h / 2.5, 0., 1.));
-  else {
-    float pulse = 0.5 + 0.5 * sin(uTime * 4.0 + float(L));
-    vCol = mix(vec3(1.0, 0.55, 0.05), vec3(1.0, 0.88, 0.35), pulse);
-    float e = uEat[L];
-    if (e >= 0.0) { float k = clamp((uTime - e) / 0.6, 0., 1.);
-      p = mix(p, uCtr[L] + vec3(0., 1.2 * k, 0.), k * k * (3. - 2. * k)); vCol = mix(vCol, vec3(0.45, 1.0, 0.65), k); size *= 1.0 - k; }
-  }
-  gl_Position = size > 0.0 ? uVP * vec4(p, 1.) : vec4(2., 2., 2., 1.);
-  gl_PointSize = clamp(size * uVH / gl_Position.w, 1.0, 10.0);
-}`, `#version 300 es
-precision mediump float; in vec3 vCol; out vec4 o;
-void main() { vec2 d = gl_PointCoord - 0.5; if (dot(d, d) > 0.25) discard; o = vec4(vCol, 1.); }`, ["aPos", "aLab"]);
-const MESH = prog(`#version 300 es
-in vec3 aPos; in vec3 aNrm; uniform mat4 uVP, uM; out vec3 vN;
-void main() { vN = mat3(uM) * aNrm; gl_Position = uVP * uM * vec4(aPos, 1.); }`, `#version 300 es
-precision mediump float; in vec3 vN; uniform vec4 uCol; uniform float uLit; out vec4 o;
-void main() { float l = 1.0; if (uLit > 0.5) l = 0.4 + 0.6 * max(dot(normalize(vN), normalize(vec3(0.4, 1.0, 0.5))), 0.);
-  o = vec4(uCol.rgb * l, uCol.a); }`, ["aPos", "aNrm"]);
-
-function vao(attribs, index) {
-  const v = gl.createVertexArray(); gl.bindVertexArray(v);
-  for (const [loc, data, size] of attribs) {
-    const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
-  }
-  gl.bindVertexArray(null); return v;
-}
-const SPHERE = (() => {   // UV sphere, radius 1, as triangles
-  const P = [], N = [], S = 16, R = 10;
-  const pt = (i, j) => { const th = j / R * Math.PI, ph = i / S * 2 * Math.PI; return [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)]; };
-  for (let j = 0; j < R; j++) for (let i = 0; i < S; i++) {
-    const a = pt(i, j), b = pt(i + 1, j), c = pt(i + 1, j + 1), d = pt(i, j + 1);
-    for (const q of [a, c, b, a, d, c]) { P.push(...q); N.push(...q); }
-  }
-  return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: P.length / 3 };
-})();
-const CUBE = (() => {
-  const P = [], N = [];
-  for (const [ax, sg] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1], [2, -1]]) {
-    const u = (ax + 1) % 3, w = (ax + 2) % 3, q = [[-1, -1], [1, -1], [1, 1], [-1, -1], [1, 1], [-1, 1]];
-    for (const [a, b] of (sg > 0 ? q : q.map(([a, b]) => [b, a]))) {
-      const p = [0, 0, 0]; p[ax] = sg * .5; p[u] = a * .5; p[w] = b * .5; P.push(...p);
-      const nn = [0, 0, 0]; nn[ax] = sg; N.push(...nn);
-    }
-  }
-  return { vao: vao([[0, new Float32Array(P), 3], [1, new Float32Array(N), 3]]), n: 36 };
-})();
-
-
-  const nPts = level.meta.points.n;
-  const xyz = new Float32Array(pointBuffer, 0, nPts * 3), labels = new Uint8Array(pointBuffer, nPts * 12, nPts);
-  const pointsVAO = vao([[0, xyz, 3], [1, Float32Array.from(labels), 1]]);
-  const eatTime = new Float32Array(64).fill(-1), centers = new Float32Array(64 * 3);
-  for (const object of level.objects) if (object.id < 64) centers.set(G(object.center), object.id * 3);
-  let pops = [];
-  const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
-  return {
-    reset() { eatTime.fill(-1); pops = []; },
-    render(world, time) {
-      for (const event of world.events.splice(0)) {
-        if (event.type === 'eat' && event.object < 64) eatTime[event.object] = time;
-        if (event.type === 'pellet') pops.push({ pos: event.pos, t: time });
-      }
-      const dpr = Math.min(devicePixelRatio || 1, 2);
-      const w = Math.max(1, Math.round(canvas.clientWidth * dpr)), h = Math.max(1, Math.round(canvas.clientHeight * dpr));
-      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-      gl.viewport(0, 0, w, h);
-      gl.clearColor(0.055, 0.063, 0.08, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST);
-      const arena = level.meta.arena, span = Math.max(arena.half_x, arena.half_y) * 2;
-      const pitch = 0.98, dist = span * 1.12 / Math.min(1, (w / h) / 1.3), look = [0, 0.4, span * 0.1];
-      const VP = M4.mul(M4.persp(0.85, w / h, 0.1, 200), M4.lookAt([look[0], look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch)], look, [0, 1, 0]));
-      gl.useProgram(PTS.p); gl.uniformMatrix4fv(PTS.u.uVP, false, VP);
-      gl.uniform1f(PTS.u.uTime, time); gl.uniform1f(PTS.u.uPt, 0.035); gl.uniform1f(PTS.u.uVH, h * 1.2);
-      gl.uniform1fv(PTS.u.uEat, eatTime); gl.uniform3fv(PTS.u.uCtr, centers);
-      gl.bindVertexArray(pointsVAO); gl.drawArrays(gl.POINTS, 0, nPts);
-      gl.useProgram(MESH.p); gl.uniformMatrix4fv(MESH.u.uVP, false, VP);
-      const draw1 = (mesh, position, scale, color, lit = 1, ry = 0) => {
-        gl.bindVertexArray(mesh.vao); gl.uniformMatrix4fv(MESH.u.uM, false, M4.model(position, scale, ry));
-        gl.uniform4fv(MESH.u.uCol, color); gl.uniform1f(MESH.u.uLit, lit); gl.drawArrays(gl.TRIANGLES, 0, mesh.n);
-      };
-      const r = world.opts.radius;
-      for (const snake of world.snakes.values()) {
-        const base = rgb(colorOf(snake.id)), body = bodyPoints(snake, r * 1.1);
-        body.forEach((position, i) => {
-          const fade = 1 - 0.4 * i / Math.max(body.length, 2), radius = i ? r : r * 1.35;
-          const color = snake.alive ? [...base.map(v => v * fade), 1] : [0.45, 0.32, 0.34, 1];
-          draw1(SPHERE, G(position), [radius, radius, radius], color);
-        });
-      }
-      for (const object of level.objects) {
-        if (world.eaten.has(object.id - 1)) continue;
-        const y = object.top_m + 0.35 + 0.06 * Math.sin(time * 3 + object.id);
-        draw1(CUBE, G([object.center[0], object.center[1], y]), [0.16, 0.16, 0.16], object.reachable === false ? [0.6, 0.6, 0.6, 1] : [1, 0.78, 0.1, 1], 1, time * 1.5 + object.id);
-      }
-      const pr = world.opts.pelletRadius;
-      for (const pellet of world.pellets) {
-        draw1(SPHERE, G([pellet.pos[0], pellet.pos[1], pellet.pos[2] + 0.03 * Math.sin(time * 2.5 + pellet.id)]), [pr, pr, pr], [0.3, 0.95, 1, 1], 0);
-      }
-      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-      for (const pellet of world.pellets) {
-        draw1(SPHERE, G(pellet.pos), [pr * 1.8, pr * 1.8, pr * 1.8], [0.3, 0.95, 1, 0.18], 0);
-        const radius = world.opts.pelletHitXY;
-        draw1(SPHERE, G([pellet.pos[0], pellet.pos[1], 0.012]), [radius, 0.002, radius], [0.3, 0.95, 1, 0.18], 0);
-        draw1(CUBE, G([pellet.pos[0], pellet.pos[1], pellet.pos[2] / 2]), [0.012, pellet.pos[2], 0.012], [0.3, 0.95, 1, 0.35], 0);
-      }
-      pops = pops.filter(pop => time - pop.t < 0.4);
-      for (const pop of pops) {
-        const t = (time - pop.t) / 0.4, radius = pr * (1 + 4 * t);
-        draw1(SPHERE, G(pop.pos), [radius, radius, radius], [0.6, 1, 1, 0.5 * (1 - t)], 0);
-      }
-      for (const snake of world.snakes.values()) {
-        const base = rgb(colorOf(snake.id)), head = snake.head, body = bodyPoints(snake, r * 1.1);
-        draw1(CUBE, G([head[0], head[1], head[2] / 2]), [0.02, head[2], 0.02], [...base, 0.7], 0);
-        body.forEach((p, i) => { const radius = (i ? r : r * 1.35) * 1.1; draw1(SPHERE, G([p[0], p[1], 0.01]), [radius, 0.002, radius], [0, 0, 0, 0.4], 0); });
-        if (snake.started && snake.alive) for (let k = 1; k <= 6; k++) {
-          const p = head.map((v, i) => v + snake.target[i] * k * 0.1);
-          draw1(SPHERE, G(p), [0.025, 0.025, 0.025], [...base, 0.25 + 0.1 * k], 0);
-        }
-      }
-      gl.depthMask(true); gl.disable(gl.BLEND);
-    },
-  };
-}
+window.multiplayerDebug = { get world() { return world; }, get state() { return state; }, get cursor() { return controlCursor.cursor; }, get lastControl() { return lastControl; }, get menuOpen() { return menuOpen; } };
+load().catch(error => {
+  document.body.classList.add('fatal'); setMenuOpen(false);
+  setBanner('Could not start the game', error.message); notify(error.message); console.error(error);
+});
