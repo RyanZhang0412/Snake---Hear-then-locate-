@@ -69,6 +69,10 @@
   #audpanel .pipe button.on { background: #2a1d17; color: #f3e8cc; }
   #audpanel .pipe button:disabled { opacity: .4; cursor: default; }
   #audpanel #abondrow button { padding: 2px 7px; margin-left: 3px; }
+  /* status lines stay one line so the panel below never jumps; the full text is in the tooltip */
+  #audpanel #adb { white-space: nowrap; margin-right: 10px; }
+  #audpanel #akw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #audpanel .alegend { font-size: 11px; line-height: 1.35; color: #8a7a66; margin: -2px 0 4px; display: block; }
   #audpanel .calrow { align-items: center; margin-top: 4px; }
   #audpanel #acalst { flex: 1; margin-left: 8px; text-align: right; }
   #audpanel #acalst.busy { color: #b8862b; font-weight: 700; } #audpanel #acalst.ok { color: #2f8a4c; } #audpanel #acalst.bad { color: #a8322a; }
@@ -133,6 +137,7 @@
 <div id="audpanel"><div class="parch">
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
   <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate, double-click to reset"></canvas>
+  <div class="arow small alegend">● last steering direction · ○ no elevation (not calibrated) · dashed: behind the sphere · 1 2: voices · Σ: combined (Bond)</div>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
   <div class="arow small pipe calrow"><button id="acalbtn" title="Hold a sound source level with the gap between the two boards, then make a steady sound (talk, hum, music) for about 5 seconds">Calibrate vertical angle</button><button id="acalundo" class="hidden" title="Put back the previous calibration">Undo</button><span id="acalst">—</span></div>
   <div class="arow small"><span id="alive">live sound: —</span></div>
@@ -498,7 +503,9 @@ function audPanel(on) {
 function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
 const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
-let audKwMs = null;
+let audKwMs = null, audFlash = null;
+const LIVE_STATUS = { tracking: ["TRACKING", "tracking"], active: ["UNCERTAIN", "uncertain"], uncertain: ["UNCERTAIN", "uncertain"],
+                      quiet: ["QUIET", ""], learning: ["LEARNING", ""] };
 let bondSwitched = false;
 function audPipeline(name, available, status) {
   // spoken Bond needs the C++ two-talker separation: switch once when the game starts in that mode
@@ -591,10 +598,18 @@ function audPanelUpdate(msg) {
   const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
   // The sphere shows where the last keyword (or registered clap) came from and keeps it until the next one.
   // Continuous tracking of any sound is only listed as "live sound" underneath.
-  if (msg.event && msg.event !== "bond_register") {
+  // A steering event only moves the sphere's main dot when it came with a direction (a cancelled Bond or a
+  // registration does not); the status pill below follows the same rule.
+  const steered = msg.event && msg.event !== "bond_register" && !msg.cancelled && az !== null;
+  if (steered) {
     audKey = { az, el, t: now };
+    audFlash = { label: { coop_word: "BOND", coop_clap: "CLAP" }[msg.event] || "KEYWORD", cls: "tracking", until: now + 2500 };
     if (msg.event === "speech") $("akw").textContent = `heard "Snake" at ${fmtAz(az)}`;
-  } else $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
+  } else if (msg.event === "coop_word" && msg.cancelled) {
+    audFlash = { label: "CANCELLED", cls: "uncertain", until: now + 2500 };
+  } else if (msg.event === "bond_register") {
+    audFlash = msg.error ? { label: "TOO CLOSE", cls: "uncertain", until: now + 2500 } : { label: "REGISTERED", cls: "tracking", until: now + 2500 };
+  } else if (!msg.event) $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
   if (msg.event === "coop_word") {
     // spoken Bond: one numbered mark per voice in the vector sum, and the resultant in green with a ray from the
     // array (the sphere draws marks instead of its main dot, so the resultant has to be a mark too)
@@ -604,7 +619,6 @@ function audPanelUpdate(msg) {
     audMark = { until: now + 4000, list };
     const who = (msg.contributors || []).map(c => `"${c.keyword}" ${fmtAz(c.azimuth)} ${Math.round(c.share * 100)}%`).join(" + ");
     $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going` : `${who} → ${fmtAz(az)}`;
-    if (msg.cancelled) audKey = { az: audKey.az, el: audKey.el, t: now };
   }
   if (msg.event === "keyword" || msg.event === "coop_clap") {
     const pl = msg.player || 1;
@@ -621,8 +635,11 @@ function audPanelUpdate(msg) {
     Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })));
   audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
-  if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : msg.event === "coop_word" ? "BOND" : "KEYWORD", "tracking");
-  else audSource((msg.source || "—").toUpperCase(), msg.source === "tracking" ? "" : msg.source);
+  // One status model: green = a direction we trust (live tracking, or an event with a direction, held 2.5 s);
+  // amber = sound without a trusted direction, or Bond voices that cancelled; grey = quiet; red = offline.
+  if (audFlash && now < audFlash.until) audSource(audFlash.label, audFlash.cls);
+  else if (!msg.event) { const [label, cls] = LIVE_STATUS[msg.source] || ["—", ""]; audSource(label, cls); }
+  $("akw").title = $("akw").textContent;
   const pos = db => Math.max(0, Math.min(100, (db + 90) / 70 * 100));   // -90 .. -20 dBFS across the bar
   if (Number.isFinite(msg.level_dbfs)) { $("alev").style.width = pos(msg.level_dbfs) + "%"; $("adb").textContent = `${msg.level_dbfs.toFixed(0)} dBFS`; }
   if (Number.isFinite(msg.noise_floor_dbfs)) $("anoise").style.left = pos(msg.noise_floor_dbfs) + "%";
