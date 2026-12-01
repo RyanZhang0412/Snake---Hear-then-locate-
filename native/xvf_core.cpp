@@ -55,6 +55,7 @@ VoskRecognizer *vosk_recognizer_new(VoskModel *model, float sample_rate);
 int vosk_recognizer_accept_waveform_f(VoskRecognizer *recognizer, const float *data, int length);
 const char *vosk_recognizer_partial_result(VoskRecognizer *recognizer);
 const char *vosk_recognizer_result(VoskRecognizer *recognizer);
+const char *vosk_recognizer_final_result(VoskRecognizer *recognizer);
 void vosk_set_log_level(int log_level);
 }
 #endif
@@ -715,15 +716,30 @@ struct VoskSpotter {
   VoskModel *model = nullptr; VoskRecognizer *rec = nullptr;
 #endif
   std::vector<std::string> keywords; std::map<std::string, int> seen; bool ok = false; std::string error;
+  std::string transcript;                      // finished utterances, only used by --multitest
   bool init(const std::string &dir, const std::vector<std::string> &kws) {
 #ifdef WITH_VOSK
     vosk_set_log_level(-1);
     model = vosk_model_new(dir.c_str()); if (!model) { error = "cannot load the Vosk model"; return false; }
+    return init_shared(*this, kws);
+#else
+    (void)dir; (void)kws; error = "built without Vosk"; return false;
+#endif
+  }
+  // a second recognizer on the same loaded model (the model is the expensive part)
+  bool init_shared(const VoskSpotter &owner, const std::vector<std::string> &kws) {
+#ifdef WITH_VOSK
+    model = owner.model; if (!model) { error = "no Vosk model"; return false; }
     rec = vosk_recognizer_new(model, RATE); ok = rec != nullptr; keywords = kws;
     if (!ok) error = "cannot create the Vosk recognizer";
     return ok;
 #else
-    (void)dir; (void)kws; error = "built without Vosk"; return false;
+    (void)owner; (void)kws; error = "built without Vosk"; return false;
+#endif
+  }
+  void finish() {
+#ifdef WITH_VOSK
+    if (ok) { auto t = field(vosk_recognizer_final_result(rec), "text"); if (!t.empty()) transcript += (transcript.empty() ? "" : " ") + t; }
 #endif
   }
   static std::string field(const char *json, const char *key) {
@@ -745,6 +761,7 @@ struct VoskSpotter {
     std::vector<float> pcm(x.size()); for (size_t i = 0; i < x.size(); i++) pcm[i] = x[i] * 32767.f;
     bool final = vosk_recognizer_accept_waveform_f(rec, pcm.data(), (int)pcm.size()) == 1;
     std::string text = final ? field(vosk_recognizer_result(rec), "text") : field(vosk_recognizer_partial_result(rec), "partial");
+    if (final && !text.empty()) transcript += (transcript.empty() ? "" : " ") + text;
     for (auto &[k, n] : count(text)) if (n > seen[k]) fired.push_back(k);
     if (final) seen.clear();                           // an utterance's counts only grow until it is final
     else for (auto &[k, n] : count(text)) seen[k] = std::max(seen[k], n);
@@ -755,11 +772,230 @@ struct VoskSpotter {
   }
 };
 
+// ------------------------------------------------------------------ multi-source: two talkers at the same time
+// GCC-PHAT sums every frequency of a pair into one curve, so the louder talker hides the other one. Speech is
+// sparse in time-frequency instead: in a 32 ms frame most bins belong to one talker. Each bin votes for the
+// direction its whitened phases fit best; up to two histogram peaks become beams. Per bin, a regularized
+// least-squares fit of both steering vectors separates the talkers (each output keeps its own direction and nulls
+// the other), and each output feeds its own keyword recognizer. The array is ~9.4 cm wide, so below ~700 Hz the
+// two steering vectors are nearly equal and the regularization leaves the mixture in both outputs.
+struct MultiSource {
+  static constexpr int F = 512, STEP = 256, NB = F / 2 + 1, NA = 72, NE = 6, ND = NA * NE, PAST = 40;
+  static constexpr double VOTE_LO = 800, VOTE_HI = 4000, SEP_LO = 250, COHERENCE = .55;
+  static constexpr double MATCH_DEG = 30, SEP_DEG = 35, HOLD_S = 1.2, DECAY_S = .5, BG_S = 10, MIN_PEAK = 100, SECOND = .25, RIDGE = .8;
+  static constexpr double ABOVE_NOISE = 8, REPLACE = 2;
+  int k0, k1, ks;
+  double tau[ND][NCH], dirs[ND][3], azd[ND], eld[ND], win[F];
+  std::vector<std::complex<float>> steer;                // ND x (k1 - k0 + 1) x NCH, e^{+j w tau}
+  std::vector<std::vector<int>> near;                    // grid neighbours within 12 deg, for peak smoothing
+  std::vector<double> hist, bg, noise, inbuf, pending;   // bg: slow copy of hist, cancels steady sources (fans)
+  struct Beam { bool on = false; double seen = -1e9, az = 0, el = 0, u[3]{1, 0, 0}, votes = 0; };
+  Beam beam[2];
+  std::vector<double> ola[2];
+  struct Past { std::vector<cplx> X; double corr; };
+  std::deque<Past> past;
+  std::vector<float> out[2];
+  long long frames = 0;
+
+  explicit MultiSource(const Localizer &L) {
+    k0 = (int)ceil(VOTE_LO * F / RATE); k1 = (int)floor(VOTE_HI * F / RATE); ks = (int)ceil(SEP_LO * F / RATE);
+    for (int n = 0; n < F; n++) win[n] = sqrt(.5 - .5 * cos(2 * M_PI * n / F));   // sqrt periodic Hann: perfect OLA at 50%
+    for (int e = 0; e < NE; e++) for (int a = 0; a < NA; a++) {
+      int d = e * NA + a; azd[d] = 5.0 * a; eld[d] = -15 + 15.0 * e;
+      double az = azd[d] * M_PI / 180, el = eld[d] * M_PI / 180;
+      dirs[d][0] = cos(el) * cos(az); dirs[d][1] = cos(el) * sin(az); dirs[d][2] = sin(el);
+      for (int c = 0; c < NCH; c++) tau[d][c] = -(L.pos[c][0] * dirs[d][0] + L.pos[c][1] * dirs[d][1] + L.pos[c][2] * dirs[d][2]) * RATE / 343.0;
+    }
+    int nk = k1 - k0 + 1; steer.resize((size_t)ND * nk * NCH);
+    for (int d = 0; d < ND; d++) for (int k = k0; k <= k1; k++) for (int c = 0; c < NCH; c++)
+      steer[((size_t)d * nk + (k - k0)) * NCH + c] = std::polar(1.f, (float)(2 * M_PI * k / F * tau[d][c]));
+    near.resize(ND); double c12 = cos(12 * M_PI / 180);
+    for (int d = 0; d < ND; d++) for (int e = 0; e < ND; e++) if (dot(dirs[d], dirs[e]) >= c12) near[d].push_back(e);
+    set_positions(L);
+    hist.assign(ND, 0); bg.assign(ND, 0); noise.assign(NB, -1); inbuf.assign((size_t)F * NCH, 0);
+    for (auto &o : ola) o.assign(F, 0);
+  }
+  static double dot(const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  static double az_gap(double a, double b) { return std::fabs(fmod(a - b + 540, 360) - 180); }
+  void reset() { std::fill(hist.begin(), hist.end(), 0); std::fill(bg.begin(), bg.end(), 0); for (auto &b : beam) b.on = false; past.clear(); pending.clear(); }
+
+  // interleaved int32 samples (n x NCH); corr = lower-board delay in samples (offset - phase, as in Localizer)
+  void feed(const int32_t *x, size_t n, double corr, double now) {
+    for (size_t i = 0; i < n * NCH; i++) pending.push_back(x[i] / FULL_SCALE);
+    size_t used = 0;
+    while (pending.size() - used >= (size_t)STEP * NCH) {
+      std::memmove(inbuf.data(), inbuf.data() + STEP * NCH, sizeof(double) * (F - STEP) * NCH);
+      std::memcpy(inbuf.data() + (F - STEP) * NCH, pending.data() + used, sizeof(double) * STEP * NCH);
+      used += STEP * NCH;
+      frame(corr, now);
+    }
+    pending.erase(pending.begin(), pending.begin() + used);
+  }
+
+  // steering vector with the lower-board correction: X_c = S e^{-j w (tau_c + corr_c)}
+  void steering(const double *u, int k, double corr, cplx a[NCH]) const {
+    double w = 2 * M_PI * k / F;
+    for (int c = 0; c < NCH; c++) {
+      double t = 0; for (int q = 0; q < 3; q++) t -= posu[c][q] * u[q];
+      t = t * RATE / 343.0 + (c >= 4 ? corr : 0);
+      a[c] = std::polar(1.0, -w * t);
+    }
+  }
+  double posu[NCH][3];
+  void set_positions(const Localizer &L) { for (int c = 0; c < NCH; c++) for (int q = 0; q < 3; q++) posu[c][q] = L.pos[c][q]; }
+
+  void frame(double corr, double now) {
+    std::vector<cplx> X((size_t)NCH * NB), buf(F);
+    for (int c = 0; c < NCH; c++) {
+      for (int t = 0; t < F; t++) buf[t] = cplx(inbuf[(size_t)t * NCH + c] * win[t], 0);
+      fft(buf, false);
+      for (int k = 0; k < NB; k++) X[(size_t)c * NB + k] = buf[k];
+    }
+    frames++;
+    // ---- votes: one direction per coherent, above-noise bin
+    double decay = exp(-STEP / (DECAY_S * RATE)), bgDecay = exp(-STEP / (BG_S * RATE));
+    for (auto &h : hist) h *= decay;
+    for (auto &h : bg) h *= bgDecay;
+    int nk = k1 - k0 + 1;
+    for (int k = k0; k <= k1; k++) {
+      double P = 0; for (int c = 0; c < NCH; c++) P += std::norm(X[(size_t)c * NB + k]);
+      double &nf = noise[k];
+      if (nf < 0) nf = P; else nf = P < nf ? .9 * nf + .1 * P : nf * 1.003;
+      if (P < ABOVE_NOISE * nf || P <= 0) continue;
+      std::complex<float> Y[NCH]; double w = 2 * M_PI * k / F;
+      for (int c = 0; c < NCH; c++) {
+        cplx v = X[(size_t)c * NB + k]; v /= std::max(std::abs(v), 1e-20);
+        if (c >= 4) v *= std::polar(1.0, w * corr);
+        Y[c] = std::complex<float>(v);
+      }
+      int best = 0; float bestv = -1;
+      const std::complex<float> *st = &steer[(size_t)(k - k0) * NCH];
+      for (int d = 0; d < ND; d++, st += (size_t)nk * NCH) {
+        std::complex<float> acc = 0; for (int c = 0; c < NCH; c++) acc += Y[c] * st[c];
+        float v = std::norm(acc); if (v > bestv) { bestv = v; best = d; }
+      }
+      if (bestv / (NCH * NCH) >= COHERENCE) { hist[best] += 1; bg[best] += DECAY_S / BG_S; }   // same steady-state mass
+    }
+    // ---- peaks -> beams
+    if (frames % 2 == 0) update_beams(now);
+    // ---- separate this frame
+    past.push_back({X, corr}); if ((int)past.size() > PAST) past.pop_front();
+    separate(X, corr, 0b11, ola, out);
+  }
+
+  void peak_dir(int d, double u[3], double &votes) const {
+    u[0] = u[1] = u[2] = 0; votes = 0;
+    for (int e : near[d]) { for (int q = 0; q < 3; q++) u[q] += hist[e] * dirs[e][q]; votes += hist[e]; }
+    double n = sqrt(dot(u, u)); if (n > 0) for (int q = 0; q < 3; q++) u[q] /= n; else std::copy(dirs[d], dirs[d] + 3, u);
+  }
+
+  void update_beams(double now) {
+    std::vector<double> sm(ND);
+    for (int d = 0; d < ND; d++) { double s = 0; for (int e : near[d]) s += hist[e] - bg[e]; sm[d] = s; }
+    std::vector<std::pair<double, std::array<double, 3>>> peaks;
+    for (int r = 0; r < 2; r++) {
+      int pk = (int)(std::max_element(sm.begin(), sm.end()) - sm.begin());
+      double floor = r == 0 ? MIN_PEAK : std::max(MIN_PEAK, SECOND * peaks[0].first);
+      if (sm[pk] < floor) break;
+      std::array<double, 3> u; double votes; peak_dir(pk, u.data(), votes);
+      peaks.push_back({sm[pk], u});
+      // the boards are stacked only 6 cm apart, so elevation is coarse: talkers are told apart by azimuth
+      double paz = atan2(u[1], u[0]) * 180 / M_PI;
+      for (int d = 0; d < ND; d++) if (az_gap(azd[d], paz) < SEP_DEG) sm[d] = -1;
+    }
+    bool taken[2] = {false, false}, matched[2] = {false, false};
+    // keep each beam on its own talker: nearest peak within MATCH_DEG
+    for (int b = 0; b < 2; b++) {
+      if (!beam[b].on) continue;
+      int bestp = -1; double bd = MATCH_DEG;
+      for (int p = 0; p < (int)peaks.size(); p++) if (!taken[p]) { double a = az_gap(beam[b].az, atan2(peaks[p].second[1], peaks[p].second[0]) * 180 / M_PI); if (a < bd) { bd = a; bestp = p; } }
+      if (bestp >= 0) { taken[bestp] = matched[b] = true; set_beam(b, peaks[bestp].second.data(), peaks[bestp].first, now); }
+    }
+    for (int p = 0; p < (int)peaks.size(); p++) {
+      if (taken[p]) continue;
+      int slot = !beam[0].on ? 0 : !beam[1].on ? 1 : -1;
+      if (slot < 0) {
+        // both beams busy: a much stronger new talker takes over the weaker beam instead of waiting for it to expire
+        double sup[2]; for (int b = 0; b < 2; b++) sup[b] = support(beam[b].u);
+        int weak = sup[1] < sup[0];
+        if (!matched[weak] || peaks[p].first > REPLACE * std::max(sup[weak], 1.0)) slot = weak;
+      }
+      if (slot < 0) continue;
+      beam[slot].on = true; matched[slot] = true; set_beam(slot, peaks[p].second.data(), peaks[p].first, now); taken[p] = true;
+      replay(slot);
+    }
+    for (int b = 0; b < 2; b++) if (beam[b].on && !matched[b] && now - beam[b].seen > HOLD_S) beam[b].on = false;
+    // two beams drifted onto one talker: keep the better supported one
+    if (beam[0].on && beam[1].on && az_gap(beam[0].az, beam[1].az) < SEP_DEG) beam[support(beam[0].u) < support(beam[1].u) ? 0 : 1].on = false;
+  }
+  double support(const double *u) const {
+    double s = 0, c12 = cos(12 * M_PI / 180);
+    for (int d = 0; d < ND; d++) if (dot(dirs[d], u) >= c12) s += hist[d] - bg[d];
+    return s;
+  }
+  void set_beam(int b, const double *u, double votes, double now) {
+    Beam &B = beam[b]; std::copy(u, u + 3, B.u); B.seen = now; B.votes = votes;
+    B.el = asin(std::clamp(u[2], -1.0, 1.0)) * 180 / M_PI; B.az = fmod(atan2(u[1], u[0]) * 180 / M_PI + 360, 360);
+  }
+  // a talker's first ~0.6 s happened before their beam existed: rebuild that stretch for the new beam
+  void replay(int b) {
+    std::vector<double> o[2]; o[0].assign(F, 0); o[1].assign(F, 0);
+    std::vector<float> r[2];
+    // the newest frame is separated by frame() right after this, so leave it out
+    for (size_t i = 0; i < past.size(); i++) separate(past[i].X, past[i].corr, 1 << b, o, r);
+    out[b].insert(out[b].end(), r[b].begin(), r[b].end());
+    ola[b] = o[b];
+  }
+
+  void separate(const std::vector<cplx> &X, double corr, int mask, std::vector<double> *o, std::vector<float> *dst) {
+    std::vector<cplx> S[2]; S[0].assign(F, 0); S[1].assign(F, 0);
+    bool on0 = beam[0].on, on1 = beam[1].on;
+    cplx a0[NCH], a1[NCH];
+    for (int k = ks; k < NB - 1 && (on0 || on1); k++) {
+      if (on0) steering(beam[0].u, k, corr, a0);
+      if (on1) steering(beam[1].u, k, corr, a1);
+      cplx b0 = 0, b1 = 0, g = 0;
+      for (int c = 0; c < NCH; c++) {
+        cplx x = X[(size_t)c * NB + k];
+        if (on0) b0 += std::conj(a0[c]) * x;
+        if (on1) b1 += std::conj(a1[c]) * x;
+        if (on0 && on1) g += std::conj(a0[c]) * a1[c];
+      }
+      if (on0 && on1) {
+        double dg = NCH + RIDGE, det = dg * dg - std::norm(g);
+        S[0][k] = (dg * b0 - g * b1) / det; S[1][k] = (dg * b1 - std::conj(g) * b0) / det;
+      } else if (on0) S[0][k] = b0 / (double)NCH;
+      else S[1][k] = b1 / (double)NCH;
+    }
+    for (int b = 0; b < 2; b++) {
+      if (!(mask >> b & 1)) continue;
+      std::vector<cplx> &s = S[b];
+      for (int k = 1; k < NB - 1; k++) s[F - k] = std::conj(s[k]);
+      fft(s, true);
+      std::vector<double> &acc = o[b];
+      for (int t = 0; t < F; t++) acc[t] += s[t].real() * win[t];
+      for (int t = 0; t < STEP; t++) dst[b].push_back((float)acc[t]);
+      std::memmove(acc.data(), acc.data() + STEP, sizeof(double) * (F - STEP));
+      std::fill(acc.begin() + (F - STEP), acc.end(), 0);
+    }
+  }
+
+  std::string beams_json() const {
+    std::string j = "[";
+    for (int b = 0; b < 2; b++) {
+      if (b) j += ",";
+      j += "{\"on\":" + std::string(beam[b].on ? "true" : "false") + ",\"azimuth\":" + num(beam[b].az, 1) + ",\"elevation\":" + num(beam[b].el, 1) +
+           ",\"votes\":" + num(beam[b].votes, 0) + "}";
+    }
+    return j + "]";
+  }
+};
+
 // ------------------------------------------------------------------ main loop
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
   std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
-  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest;
+  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest; bool multi = false;
 };
 
 static void process_selftest(const Args &a) {
@@ -781,6 +1017,45 @@ static void process_selftest(const Args &a) {
   printf("}\n");
 }
 
+static void process_multitest(const Args &a) {
+  // raw little-endian int32, 8 interleaved channels: prints the beams over time and what each separated output
+  // (and the plain four-mic average, for comparison) recognizes
+  FILE *f = fopen(a.multitest.c_str(), "rb"); if (!f) { fprintf(stderr, "bad multitest file\n"); exit(2); }
+  std::vector<int32_t> audio; int32_t buf[4096];
+  for (size_t n; (n = fread(buf, 4, 4096, f)) > 0;) audio.insert(audio.end(), buf, buf + n);
+  fclose(f);
+  size_t ns = audio.size() / NCH; Localizer L(a.array); MultiSource ms(L);
+  VoskSpotter mono, sep[2];
+  bool vk = !a.voskModel.empty() && mono.init(a.voskModel, a.words) && sep[0].init_shared(mono, a.words) && sep[1].init_shared(mono, a.words);
+  double corr = a.offset.value_or(0), agc[3] = {1e-4, 1e-4, 1e-4}, procS = 0; int nh = 0;
+  auto norm = [&](std::vector<float> &x, double &pk) {
+    double m = 0; for (float v : x) m = std::max(m, (double)std::fabs(v));
+    pk = std::max(m, pk * pow(.5, x.size() / (3.0 * RATE))); double g = std::min(.5 / std::max(pk, 1e-6), a.kwsGainMax);
+    for (auto &v : x) v = (float)std::clamp(v * g, -1.0, 1.0);
+  };
+  for (size_t s0 = 0; s0 + HOP <= ns; s0 += HOP, nh++) {
+    double t = (double)s0 / RATE, c0 = now_s();
+    ms.feed(&audio[s0 * NCH], HOP, corr, t);
+    procS += now_s() - c0;
+    if (nh % 8 == 0) printf("t=%5.2f beams=%s\n", t, ms.beams_json().c_str());
+    if (!vk) { ms.out[0].clear(); ms.out[1].clear(); continue; }
+    std::vector<float> m(HOP);
+    for (int i = 0; i < HOP; i++) { double v = 0; for (int c = 0; c < 4; c++) v += audio[(s0 + i) * NCH + c]; m[i] = (float)(v / (4 * FULL_SCALE)); }
+    norm(m, agc[2]);
+    for (auto &k : mono.feed(m)) printf("t=%5.2f mono heard %s\n", t, k.c_str());
+    for (int b = 0; b < 2; b++) {
+      norm(ms.out[b], agc[b]);
+      for (auto &k : sep[b].feed(ms.out[b])) printf("t=%5.2f beam%d heard %s at az %.0f el %.0f\n", t, b, k.c_str(), ms.beam[b].az, ms.beam[b].el);
+      ms.out[b].clear();
+    }
+  }
+  printf("separation %.2f ms per %d-sample hop\n", procS * 1000 / std::max(nh, 1), HOP);
+  if (vk) {
+    mono.finish(); sep[0].finish(); sep[1].finish();
+    printf("MONO : %s\nBEAM0: %s\nBEAM1: %s\n", mono.transcript.c_str(), sep[0].transcript.c_str(), sep[1].transcript.c_str());
+  }
+}
+
 int main(int argc, char **argv) {
   Args a;
   for (int i = 1; i < argc; i++) {
@@ -793,11 +1068,13 @@ int main(int argc, char **argv) {
     else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
     else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
+    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v();
     else { fprintf(stderr, "unknown argument %s\n", k.c_str()); return 2; }
   }
   if (HOP < 256 || HOP > WINDOW || WINDOW % HOP) { fprintf(stderr, "--hop must divide 4096 and be >= 256\n"); return 2; }
   crc_init();
   if (!a.selftest.empty()) { process_selftest(a); return 0; }
+  if (!a.multitest.empty()) { process_multitest(a); return 0; }
   g_sock = socket(AF_INET, SOCK_DGRAM, 0); g_dest.sin_family = AF_INET; g_dest.sin_port = htons(a.udp); g_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
   Localizer L(a.array);
@@ -805,6 +1082,8 @@ int main(int argc, char **argv) {
   if (a.engine == "vosk" && !a.voskModel.empty()) { kwsOk = vosk.init(a.voskModel, a.words); kwsWhat = kwsOk ? "Vosk partial results" : vosk.error; }
   else if (!a.kws.empty()) { kwsOk = kws.init(a.kws, a.keywords); kwsWhat = kwsOk ? "sherpa-onnx spotter" : kws.error; }
   else kwsWhat = "off";
+  MultiSource ms(L); VoskSpotter sep[2]; bool sepOk = false;
+  if (kwsOk && a.engine == "vosk") sepOk = sep[0].init_shared(vosk, a.words) && sep[1].init_shared(vosk, a.words);
   logmsg("native pipeline: hop %d samples (%.0f ms), keyword: %s", HOP, HOP * 1000.0 / RATE, kwsWhat.c_str());
 
   emit("{\"t\":\"status\",\"status\":\"checking the ESP32 and both boards\"}");
@@ -819,7 +1098,7 @@ int main(int argc, char **argv) {
   emit("{\"t\":\"status\",\"status\":\"receiving SPI audio (native)\"}");
 
   // stdin commands
-  std::atomic<bool> quit{false}; std::mutex cmdm; std::optional<double> offset = a.offset; bool denoise = a.denoise;
+  std::atomic<bool> quit{false}; std::mutex cmdm; std::optional<double> offset = a.offset; bool denoise = a.denoise, multi = a.multi;
   std::thread stdin_th([&] {
     std::string ln; char c;
     while (!quit && read(0, &c, 1) == 1) {
@@ -828,6 +1107,7 @@ int main(int argc, char **argv) {
       if (ln == "quit") quit = true;
       else if (ln.rfind("offset ", 0) == 0) { std::string v = ln.substr(7); offset = v == "none" ? std::nullopt : std::optional<double>(atof(v.c_str())); }
       else if (ln.rfind("denoise ", 0) == 0) denoise = ln.substr(8) == "1";
+      else if (ln.rfind("multi ", 0) == 0) multi = ln.substr(6) == "1";
       ln.clear();
     }
     quit = true;
@@ -841,6 +1121,7 @@ int main(int argc, char **argv) {
   uint32_t prevSeq[2]{}; bool hasPrevSeq[2]{}; double lastPacket[2]{0, 0}, lastCounters = 0;
   std::deque<std::pair<double, Estimate>> recent;     // (time, estimate) of active windows, for the keyword direction
   long long fedUntil = -1;                              // last sample index already fed to the keyword spotter
+  bool multiWas = false; double sepAgc[2] = {1e-4, 1e-4}; std::map<std::string, double> lastFired;
   double agcPeak = 1e-4, kwsGainMax = a.kwsGainMax;
   std::vector<Record> recs; std::pair<double, std::vector<uint8_t>> item;
   std::vector<double> corr, profile;
@@ -866,8 +1147,11 @@ int main(int argc, char **argv) {
           if (!windows.add(r, now, w, overflow)) continue;
           // ---------------------------------------------------------- one window (app.Engine.on_window, solo)
           double t0 = now_s();
-          std::optional<double> off; bool dn;
-          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; }
+          std::optional<double> off; bool dn, mu;
+          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; mu = multi; }
+          // two-talker mode needs the cross-board calibration (steering vectors span both boards) and Vosk
+          bool useMulti = mu && sepOk && off.has_value();
+          if (useMulti != multiWas) { ms.reset(); multiWas = useMulti; logmsg("two-talker separation %s", useMulti ? "on" : "off"); }
           double lv[2];
           bool haveCorr = L.measure(w.audio, (dn && hasNoise) ? &noiseSpec : nullptr, corr, lv, profile);
           double peak, quietLv; pcm_levels(w.audio, peak, quietLv);
@@ -897,6 +1181,7 @@ int main(int argc, char **argv) {
           std::string msg = "{\"t\":\"win\",\"source\":\"" + source + "\",\"level_dbfs\":" + num(levelDb, 1) + ",\"noise_floor_dbfs\":" + num(floorDb, 2) +
                             ",\"candidates\":" + (hasEst ? cands_json(est) : std::string("[]"));
           if (hasShown) msg += ",\"direction\":" + est_json(shown, false);
+          if (useMulti) msg += ",\"beams\":" + ms.beams_json();
           msg += ",\"lat\":{\"proc_ms\":" + num(procMs, 2) + ",\"age_ms\":" + num(ageMs, 2) + ",\"hop_ms\":" + num(HOP * 1000.0 / RATE, 1) + ",\"window_ms\":" + num(WINDOW * 1000.0 / RATE, 1) + "}}";
           emit(msg);
           // ---------------------------------------------------------- streaming keyword spotting
@@ -904,7 +1189,32 @@ int main(int argc, char **argv) {
             // feed only samples the spotter hasn't seen; after a gap (or at the start) the newest hop
             long long end = w.origin + WINDOW;
             long long from = (fedUntil < w.origin || fedUntil > end) ? end - HOP : fedUntil;
-            if (end > from) {
+            if (end > from && useMulti) {
+              // two talkers: each separated output has its own recognizer; the beam gives the direction
+              double tk = now_s();
+              ms.feed(&w.audio[(size_t)(from - w.origin) * NCH], (size_t)(end - from), *off - w.phase, tw);
+              fedUntil = end;
+              for (int b = 0; b < 2; b++) {
+                std::vector<float> &x = ms.out[b]; double pk = 0;
+                for (float v : x) pk = std::max(pk, (double)std::fabs(v));
+                sepAgc[b] = std::max(pk, sepAgc[b] * pow(.5, x.size() / (3.0 * RATE)));
+                double gain = std::min(.5 / std::max(sepAgc[b], 1e-6), kwsGainMax);
+                for (auto &v : x) v = (float)std::clamp(v * gain, -1.0, 1.0);
+                auto fired = sep[b].feed(x); x.clear();
+                for (auto &kw : fired) {
+                  // a loud talker leaks into the other output: the same word twice within 0.6 s counts once
+                  auto it = lastFired.find(kw);
+                  if (it != lastFired.end() && tw - it->second < .6) continue;
+                  lastFired[kw] = tw;
+                  Estimate d; d.hasAz = d.hasEl = true; d.az = round(ms.beam[b].az * 10) / 10; d.el = round(ms.beam[b].el * 10) / 10;
+                  d.score = round(ms.beam[b].votes / (ms.beam[b].votes + 100) * 1000) / 1000;
+                  double kwMs = (now_s() - w.arrival) * 1000, decMs = (now_s() - tk) * 1000;
+                  emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk-multi\",\"beam\":" + std::to_string(b) + ",\"keyword\":\"" + esc(kw) +
+                       "\",\"direction\":" + est_json(d, false) + ",\"beams\":" + ms.beams_json() +
+                       ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}");
+                }
+              }
+            } else if (end > from) {
               // the louder board, its four mics averaged; slow AGC so quiet speech reaches the spotter's range
               double e[2] = {0, 0};
               for (long long s = from; s < end; s++) for (int c = 0; c < NCH; c++) { double v = w.audio[(s - w.origin) * NCH + c]; e[c / 4] += v * v; }

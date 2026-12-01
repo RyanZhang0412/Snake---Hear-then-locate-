@@ -137,6 +137,7 @@ class Engine:
             "transport_format": "pcm16", "format_available": False, "format_active": None,
             "acoustic_mode": "solo", "ws_port": None,
             "pipeline": "python", "native_available": mode == "live" and native_available(), "latency": None,
+            "multi_source": True,
         }
 
     def set_acoustic_feed(self, feed):
@@ -158,7 +159,15 @@ class Engine:
             raise ValueError("cooperative/competitive modes require starting with --multiplayer")
         with self.lock:
             self.state["acoustic_mode"] = "solo"
+        self._sync_native_multi()
         return self.ws_status()
+
+    def _sync_native_multi(self):
+        """Two-talker separation in xvf_core: only for the keyword Duel, where two players can speak at once."""
+        native = self.native
+        if native is not None:
+            on = self.state.get("acoustic_mode") == "competitive" and self.state.get("multi_source", True)
+            native.command(f"multi {1 if on else 0}")
 
     def ws_status(self):
         snap = self.snapshot()
@@ -180,6 +189,7 @@ class Engine:
             "status": snap["status"],
             "pipeline": snap.get("pipeline", "python"),
             "native_available": snap.get("native_available", False),
+            "multi_source": snap.get("multi_source", True),
         }
 
     def handle_ws_command(self, request):
@@ -195,6 +205,11 @@ class Engine:
                         raise ValueError(f"invalid audio setting {field}={request[field]!r}")
                     changed = True
             return {**self.ws_status(), "changed": changed, "_broadcast": True}
+        if cmd == "set_multi_source":
+            with self.lock:
+                self.state["multi_source"] = bool(request.get("enabled", True))
+            self._sync_native_multi()
+            return {**self.ws_status(), "_broadcast": True}
         if cmd == "calibrate":
             started = self.start_reference()
             return {**self.ws_status(), "started": started, "_broadcast": True}
@@ -572,6 +587,7 @@ class Engine:
                     handshake_line=getattr(args, "spi_handshake_line", 105),
                     array=getattr(args, "array", None), offset=self.offset, denoise=self.state["denoise"])
                 self.update(pipeline="cpp")
+                self._sync_native_multi()
             else:
                 if self.native is not None:
                     self.native.close()
@@ -610,7 +626,8 @@ class Engine:
                     self.last_direction = received
                 self.last_audio = received
                 self.native_latency = latency
-            self._publish_acoustic()
+            beams = message.get("beams")
+            self._publish_acoustic(extra={"beams": beams} if beams else None)
         elif kind == "event" and message.get("event") == "speech":
             direction = message.get("direction")
             keyword = message.get("keyword") or "snake"
@@ -667,7 +684,8 @@ class Engine:
             self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
         self._publish_acoustic(direction=direction, candidates=[], player=number, event="keyword",
                                telemetry_only=False,
-                               extra={"player_id": pid, "keyword": keyword, "event_source": "native"})
+                               extra={"player_id": pid, "keyword": keyword, "event_source": "native",
+                                      "beam": message.get("beam"), "beams": message.get("beams")})
 
     def _native_fallback(self):
         try:

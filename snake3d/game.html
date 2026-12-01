@@ -134,6 +134,7 @@
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
   <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button></span></div>
   <div class="arow small"><span id="alat">latency: —</span></div>
+  <div class="arow small"><label title="C++ pipeline, Duel only: find up to two talkers and give each its own keyword recognizer"><input type="checkbox" id="asep" checked> separate two talkers (Duel)</label><span id="abeams"></span></div>
 </div></div>
 </div>
 <div id="banner"><div class="t outline" id="bt"></div><div class="s" id="bs"></div></div>
@@ -489,11 +490,14 @@ function setPipeline(name) {
 }
 $("pp-python").onclick = () => setPipeline("python");
 $("pp-cpp").onclick = () => setPipeline("cpp");
+$("asep").onchange = () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "set_multi_source", enabled: $("asep").checked })); };
+let audBeams = { list: [], t: 0 };
 function audPanelUpdate(msg) {
   const now = performance.now();
   if (msg.type === "status") {
     $("acal").textContent = msg.calibrated ? "calibrated" : "not calibrated";
     if (msg.pipeline) audPipeline(msg.pipeline, msg.native_available, msg.status);
+    if (typeof msg.multi_source === "boolean") $("asep").checked = msg.multi_source;
     return;
   }
   if (msg.type === "error") { $("alat").textContent = `error: ${msg.error}`; return; }
@@ -512,7 +516,12 @@ function audPanelUpdate(msg) {
                 color: msg.event === "keyword" ? css(COLORS["p" + pl] || COLORS.p1) : css(COLORS.team) }] };
     $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `clap → ${fmtAz(az)}`;
   }
-  const marks = audMark && now < audMark.until ? audMark.list : [];
+  // two-talker beams (C++ Duel): faint marks where each separated voice comes from
+  if (Array.isArray(msg.beams)) audBeams = { list: msg.beams.filter(b => b.on), t: now };
+  if (now - audBeams.t > 1500) audBeams.list = [];
+  $("abeams").textContent = audBeams.list.length ? `talkers: ${audBeams.list.map(b => fmtAz(b.azimuth)).join(" · ")}` : "";
+  const marks = (audMark && now < audMark.until ? audMark.list : []).concat(
+    audBeams.list.map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })));
   audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
   if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : "KEYWORD", "tracking");

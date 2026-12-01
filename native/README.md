@@ -55,3 +55,35 @@ Measured on the Jetson with real speech (the keyword model's test recordings, wo
 | Vosk with a keyword-only grammar | fast, but other speech is forced onto the keyword | — |
 
 The sherpa delay is the streaming model's chunk plus trailing blanks, so neither C++ nor a shorter hop removes it.
+
+## Two talkers at once (Duel)
+
+GCC-PHAT folds every frequency of a mic pair into one curve, so when two players speak together the louder one
+hides the other. `MultiSource` works per time-frequency bin instead: in a 32 ms STFT frame most bins belong to a
+single talker, so each coherent bin votes for one direction (5° azimuth grid). Up to two histogram peaks, at least
+35° apart in azimuth, become beams. A slow 10 s copy of the histogram is subtracted so steady sources like fans
+don't hold a beam. Per bin, a regularized least-squares fit of both steering vectors separates the talkers: each
+output keeps its own direction and nulls the other one. Each output runs its own Vosk recognizer on the shared
+model. The keyword picks the player and the beam gives the direction. When a beam first appears, the last 0.64 s
+are replayed through it, so the first word isn't lost.
+
+It's on only in the C++ pipeline, in Duel mode, with the cross-board calibration loaded. The game panel checkbox
+"separate two talkers" or the WS command `{"type":"set_multi_source","enabled":false}` turns it off. xvf_core
+takes `multi 0|1` on stdin; `win` messages then carry `beams`, and keyword events carry `beam`.
+
+Offline check on two LibriSpeech clips placed with the array geometry plus a wall reflection:
+
+    python native/multi_sim.py a.wav 45,10 b.wav 200,0 --start-b 0.3 --offset 0.66 -o /tmp/m.raw
+    native/build/xvf_core --multitest /tmp/m.raw --offset 0.66 --vosk-model models/vosk-model-small-en-us-0.15 --words light,child
+
+| case | mixture, one mic board | separated |
+|---|---|---|
+| 45° / 200°, same level | garbled | both sentences nearly word-perfect, keywords on the right beam |
+| 40° apart | garbled | both mostly right; the second one degrades |
+| one 10 dB quieter | the loud one only | loud one perfect, quiet one partly, its keyword still caught |
+| one talker | fine | same as mono, second beam stays off |
+| strong reflection, gain 0.8 | garbled | the second beam can lock onto the reflection |
+
+Cost on the Orin Nano: about 6 ms of separation per 64 ms hop, and the second recognizer. xvf_core goes from about
+48% to about 100% of one core. The array is only ~9.4 cm across, so below ~700 Hz both steering vectors are nearly
+equal and the regularization leaves the mixture in both outputs. Talkers closer than ~35° in azimuth are one beam.
