@@ -65,6 +65,11 @@ static constexpr int RATE = 16000, WINDOW = 4096, FRAME = 512, OVERSAMPLE = 8, F
 static constexpr int SPI_FRAME_BYTES = 1280, NCH = 8, NPAIR = 28, NAZ = 120, NEL = 61, NDIR = NAZ * NEL;
 static constexpr double SCORE_FLOOR = .24, FULL_SCALE = 2147483648.0;
 static int HOP = 1024;                     // samples; --hop
+// microphone sensitivity, 0 normal / 1 high / 2 max (stdin "sens N", --sens): lowers the voice-activity threshold,
+// softens the keyword denoiser and lets the keyword AGC boost quiet (far) voices more
+static std::atomic<int> g_sens{1};
+static constexpr double SENS_ACTIVITY_DB[3] = {0, .5, 1.0}, SENS_OVER[3] = {1.6, 1.0, .6}, SENS_FLOOR[3] = {.04, .12, .25},
+                        SENS_GAIN_MAX[3] = {300, 1000, 3000};
 static int SLOT_WINDOW() { return 3 * WINDOW + 2; }
 static int SLOT_HOP() { return 3 * HOP; }
 
@@ -523,7 +528,7 @@ struct SoundActivity {
     }
     double rise[2] = {levels[0] - floor[0], levels[1] - floor[1]};
     double th = sensitive ? (continuing ? 2.25 : 3.0) : (continuing ? 3.0 : 4.5);
-    bool active = std::min(rise[0], rise[1]) >= th - 1 && (rise[0] + rise[1]) / 2 >= th;
+    th = std::max(.5, th - SENS_ACTIVITY_DB[g_sens]);   bool active = std::min(rise[0], rise[1]) >= th - 1 && (rise[0] + rise[1]) / 2 >= th;
     if (learn && !active) for (int b = 0; b < 2; b++) floor[b] += std::clamp(rise[b] * .05, -.8, .04);
     return active ? "active" : "quiet";
   }
@@ -1042,7 +1047,8 @@ struct MultiSource {
 };
 
 // speech_events.suppress_noise, streaming: 512-sample Hann frames every 256 samples; each bin keeps
-// sqrt(clip(1 - 1.6 * noise / power, .04, 1)) of itself (the floor keeps weak consonants), overlap-added with the
+// sqrt(clip(1 - over * noise / power, floor, 1)) of itself (Python: over 1.6, floor .04; softer at higher mic
+// sensitivity so a far, quiet voice isn't suppressed with the background), overlap-added with the
 // squared-window normalisation. Adds 256 samples (16 ms) of delay.
 struct SpeechCleaner {
   static constexpr int F = FRAME, H = FRAME / 2, NB = FRAME / 2 + 1;
@@ -1061,7 +1067,7 @@ struct SpeechCleaner {
       for (int n = 0; n < F; n++) buf[n] = cplx(in[n] * win[n], 0);
       fft(buf, false);
       for (int k = 0; k < NB; k++) {
-        double g = sqrt(std::clamp(1.0 - 1.6 * profile[k] / std::max(std::norm(buf[k]), 1.0), .04, 1.0));
+        double g = sqrt(std::clamp(1.0 - SENS_OVER[g_sens] * profile[k] / std::max(std::norm(buf[k]), 1.0), SENS_FLOOR[g_sens], 1.0));
         buf[k] *= g; if (k > 0 && k < F / 2) buf[F - k] = std::conj(buf[k]);
       }
       fft(buf, true);
@@ -1260,6 +1266,7 @@ int main(int argc, char **argv) {
     else if (k == "--speed") a.speed = std::stoul(v()); else if (k == "--offset") a.offset = std::stod(v());
     else if (k == "--hop") HOP = std::stoi(v()); else if (k == "--kws-model") a.kws = v(); else if (k == "--keywords") a.keywords = v();
     else if (k == "--kws-gain-max") a.kwsGainMax = std::stod(v());
+    else if (k == "--sens") g_sens = std::clamp(std::stoi(v()), 0, 2);
     else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
     else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
@@ -1307,6 +1314,7 @@ int main(int argc, char **argv) {
       else if (ln.rfind("offset ", 0) == 0) { std::string v = ln.substr(7); offset = v == "none" ? std::nullopt : std::optional<double>(atof(v.c_str())); }
       else if (ln.rfind("denoise ", 0) == 0) denoise = ln.substr(8) == "1";
       else if (ln.rfind("multi ", 0) == 0) multi = ln.substr(6) == "1";
+      else if (ln.rfind("sens ", 0) == 0) g_sens = std::clamp(atoi(ln.c_str() + 5), 0, 2);
       else if (ln == "calibrate") calibrateUntil = now_s() + 5;          // the engine collects the votes
       else if (ln.rfind("fixed ", 0) == 0) {
         fixedReq.clear(); std::stringstream ss(ln.substr(6)); std::string item;
@@ -1328,7 +1336,7 @@ int main(int argc, char **argv) {
   long long fedUntil = -1;                              // last sample index already fed to the keyword spotter
   bool multiWas = false; double sepAgc[2] = {1e-4, 1e-4};
   SpeechCleaner cleaner; Estimate lastShown; double lastShownT = -1e9;   // keyword audio: steer + denoise (with --denoise)
-  double agcPeak = 1e-4, kwsGainMax = a.kwsGainMax;
+  double agcPeak = 1e-4;
   std::vector<Record> recs; std::pair<double, std::vector<uint8_t>> item;
   std::vector<double> corr, profile;
 
@@ -1414,7 +1422,7 @@ int main(int argc, char **argv) {
                 for (float v : x) { pk = std::max(pk, (double)std::fabs(v)); ss += (double)v * v; }
                 double rawRms = sqrt(ss / x.size());
                 sepAgc[b] = std::max(pk, sepAgc[b] * pow(.5, x.size() / (3.0 * RATE)));
-                double gain = std::min(.5 / std::max(sepAgc[b], 1e-6), kwsGainMax);
+                double gain = std::min(.5 / std::max(sepAgc[b], 1e-6), SENS_GAIN_MAX[g_sens]);
                 for (auto &v : x) v = (float)std::clamp(v * gain, -1.0, 1.0);
                 Estimate d; d.hasAz = d.hasEl = true; d.az = round(ms.beam[b].az * 10) / 10; d.el = round(ms.beam[b].el * 10) / 10;
                 d.score = round(ms.beam[b].votes / (ms.beam[b].votes + 100) * 1000) / 1000;
@@ -1455,7 +1463,7 @@ int main(int argc, char **argv) {
               std::vector<float> mono(raw.size()); double pk = 0;
               for (size_t i = 0; i < raw.size(); i++) { double v = raw[i] / FULL_SCALE; mono[i] = (float)v; pk = std::max(pk, std::fabs(v)); }
               agcPeak = std::max(pk, agcPeak * pow(.5, (end - from) / (3.0 * RATE)));   // peak halves every 3 s
-              double gain = std::min(.5 / std::max(agcPeak, 1e-6), kwsGainMax);
+              double gain = std::min(.5 / std::max(agcPeak, 1e-6), SENS_GAIN_MAX[g_sens]);
               for (auto &x : mono) x = (float)std::clamp(x * gain, -1.0, 1.0);
               fedUntil = end;
               if (a.engine == "vosk") {
