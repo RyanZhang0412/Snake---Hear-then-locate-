@@ -188,11 +188,13 @@ class MultiplayerHTTPTests(unittest.TestCase):
 
     def test_post_needs_local_header_and_static_assets_are_scoped(self):
         self.assertEqual(self.request("/api/mp/reset", {}, headers=False)[0], 404)
-        code, data, headers = self.request("/snake3d/snake3d.js")
-        self.assertEqual(code, 200)
-        self.assertEqual(data, (ROOT / "snake3d/snake3d.js").read_bytes())
-        self.assertIn("application/javascript", headers["Content-Type"])
-        self.assertIn("nosniff", headers["X-Content-Type-Options"])
+        for name in ("snake3d.js", "multiplayer.js", "multiplayer_rules.mjs", "multiplayer_renderer.js"):
+            with self.subTest(asset=name):
+                code, data, headers = self.request("/snake3d/" + name)
+                self.assertEqual(code, 200)
+                self.assertEqual(data, (ROOT / "snake3d" / name).read_bytes())
+                self.assertIn("application/javascript", headers["Content-Type"])
+                self.assertIn("nosniff", headers["X-Content-Type-Options"])
         for path in ("/snake3d/%2e%2e/app.py", "/snake3d/../README.md", "/snake3d/.gitignore"):
             self.assertEqual(self.request(path)[0], 404)
 

@@ -28,6 +28,25 @@ The integration combines three existing sources and adds a small entry-point con
 
 These changes belong on the **multiplayer branch**. They do not require updating the source `main` or `lidar-snake-3d` branches. The original root README is preserved byte-for-byte as [README-original-main.md](README-original-main.md). [BRANCH_CHANGES.md](BRANCH_CHANGES.md) provides the exact integration manifest.
 
+### Yiduo visual integration
+
+The multiplayer page adopts Yiduo's brown-and-gold card menu, floating controls, and stylized 3D presentation. The visual source is `YiduoL/Acoustic-Snake`, published `game.html` at commit `b03da67a961ee16cec85731a83d50ca03dd84542`. [Yiduo's source page](https://github.com/YiduoL/Acoustic-Snake/blob/b03da67a961ee16cec85731a83d50ca03dd84542/game.html)
+
+The entry point is `snake3d/multiplayer.html`. Choose **Cooperative** or **Keyword competition** in the card menu, then enter the game. Opening the menu holds movement, and the floating controls panel can be collapsed. `multiplayer.js` continues to use the existing HTTP state, event, registration, and mode APIs. The new `multiplayer_renderer.js` provides visual rendering through `reset()` and `render()`.
+
+The existing Python DSP algorithms, source LiDAR map, and base game engine are reused as-is. Cooperative play supports up to ten registered player directions steering one shared snake through clap-vector synthesis. Keyword competition defaults to four independent snakes in one common room, with shared food and no room partitions. Self-collision ends a snake's run, and different snakes pass through one another. Yiduo's Duel tail-biting and swallowing rules are excluded from this visual integration.
+
+| Run from the repository root | Command |
+| --- | --- |
+| Simulated demo | `python app.py --multiplayer` |
+| Live cooperative play | `python app.py --multiplayer --live --mode cooperative` |
+
+The online demo requires account access and uses explicitly labeled simulated inputs. Live microphone capture and DSP run on the local computer connected to the hardware. [Open the simulated online demo](https://acoustic-snake-multiplayer-boyu.boyujin747348.chatgpt.site)
+
+Yiduo's existing GitHub Pages site has a separate publishing step. Updating this Ryan `multiplayer` branch does not automatically update that site.
+
+Visual integration checks: the existing engine and multiplayer-rule checks pass, along with 9 HTTP tests and 8 audio-replay tests. Browser checks verified the real Python demo API, single-player clap steering, opposing-clap cancellation, keyword ownership, mode switching, pause, and collapsible controls. These checks use simulated inputs; physical-array accuracy and Raspberry Pi performance still require a hardware run.
+
 ## 2. Quick start
 
 ### Hardware-free demo
@@ -237,18 +256,24 @@ These files originate from the Boyu extension. During integration, the new runne
 | 12 | [Multiplayer-Live.cmd](Multiplayer-Live.cmd) | Windows launcher for `python app.py --multiplayer --live`. |
 | 13 | [Multiplayer-Replay.cmd](Multiplayer-Replay.cmd) | Windows recording launcher; accepts a dropped audio path and assigns a replay direction. |
 | 14 | [MULTIPLAYER.md](MULTIPLAYER.md) | Detailed operation, algorithms, API, configuration, and replay reference. |
-| 15 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | New playable page: mode selection, roster, registration, scores, diagnostics, demo, and replay controls. |
-| 16 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | Layout and visual styling for the new page. |
-| 17 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | `updateState()`, `poll()`, `frame()`, and `createRenderer()` connect APIs, controls, game simulation, and WebGL rendering. |
+| 15 | [snake3d/multiplayer.html](snake3d/multiplayer.html) | Playable page with the brown-and-gold card menu, floating controls, roster, registration, scores, diagnostics, demo, and replay controls. |
+| 16 | [snake3d/multiplayer.css](snake3d/multiplayer.css) | Brown-and-gold styling, card menu, floating panels, responsive layout, and collapsed controls. |
+| 17 | [snake3d/multiplayer.js](snake3d/multiplayer.js) | `updateState()`, `poll()`, and `frame()` connect the existing HTTP/mode APIs and game controls, manage menu movement holds and panel collapse, and call the separate renderer. |
 | 18 | [snake3d/multiplayer_rules.mjs](snake3d/multiplayer_rules.mjs) | `findStarts()`, `makeMultiplayerWorld()`, `applyControl()`, `ControlCursor`, and `winners()` adapt the unchanged 3D engine. |
 | 19 | [tests/test_multiplayer_core.py](tests/test_multiplayer_core.py) | Vector algebra, amplitude fitting, uncertainty, noise, calibration, and synthetic mixtures. |
 | 20 | [tests/test_multiplayer_bridge.py](tests/test_multiplayer_bridge.py) | Registration, grouping, ownership, modes, reset, and event behavior. |
 | 21 | [tests/test_multiplayer_timing.py](tests/test_multiplayer_timing.py) | Acquisition-time grouping, delayed classification, and registration/session races. |
 | 22 | [tests/test_multiplayer_speech.py](tests/test_multiplayer_speech.py) | Whole-keyword matching, confidence rejection, phrase ambiguity, and utterance direction. |
-| 23 | [tests/test_multiplayer_http.py](tests/test_multiplayer_http.py) | New endpoints, request validation, original-route compatibility, and original 3D HTML/CSP preservation. |
+| 23 | [tests/test_multiplayer_http.py](tests/test_multiplayer_http.py) | Endpoints, request validation, original-route compatibility, and original 3D HTML/CSP preservation. Static asset checks cover the game engine, controller, multiplayer rules, and new renderer with byte and JavaScript MIME verification. |
 | 24 | [tests/test_audio_file.py](tests/test_audio_file.py) | Audio decoding, transient candidates, level preservation, and replay-plan creation. |
 | 25 | [tests/test_audio_replay.py](tests/test_audio_replay.py) | Recording/control timing, pause/restart behavior, and media range serving. |
 | 26 | [snake3d/tests/test_multiplayer_rules.mjs](snake3d/tests/test_multiplayer_rules.mjs) | Multi-snake world rules, controls, event cursors, stopping, and diagnostics. |
+
+### File added for the visual integration
+
+| File | Purpose |
+| --- | --- |
+| [snake3d/multiplayer_renderer.js](snake3d/multiplayer_renderer.js) | `createRenderer()`, `reset()`, and `render()` draw the LiDAR room, stylized snakes, food, and visual effects for the existing game world. Physics and input processing stay in the controller and game engine. |
 
 In the new runner, `MultiplayerHandler.send_content()` computes exact SHA-256 Content Security Policy allowances for the unchanged inline scripts/styles in the original `/snake3d/index.html` and `hand3d.html`, accounting for browser line-ending normalization. It also permits their local WebSocket audio connection. The default policy for other pages is preserved. The static handler supplies the appropriate MIME types for `.wasm` and `.task` files when the original optional MediaPipe assets are installed. This serves the imported original HTML without rewriting its contents; it does not claim that the original standalone audio page is connected to the new multiplayer controls.
 
