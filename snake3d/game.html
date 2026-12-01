@@ -635,13 +635,13 @@ function audPanelUpdate(msg) {
   }
   if (steered && (msg.event === "speech" || msg.event === "keyword")) {
     const pl = msg.event === "keyword" ? msg.player || 1 : 1;
-    audConfirmed["p" + pl] = { azimuth: az, elevation: el ?? 0, number: cfg.players === 2 ? String(pl) : "", color: CONFIRMED_GREEN };
+    audConfirmed["p" + pl] = { azimuth: az, elevation: el ?? 0, number: cfg.players === 2 ? String(pl) : "", color: CONFIRMED_GREEN, ray: 3 };
     $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `heard "Snake" at ${fmtAz(az)}`;
   }
   if (msg.event === "coop_word") {
     // spoken Bond: each voice in its own colour, and the combined direction in the Bond snake's gold with a ray
     const list = (msg.contributors || []).map((c, i) => ({ azimuth: c.azimuth, elevation: c.elevation, number: String(i + 1),
-                                                            color: VOICE_COLORS[i % VOICE_COLORS.length] }));
+                                                            color: VOICE_COLORS[i % VOICE_COLORS.length], ray: 2 }));
     if (!msg.cancelled && az !== null) list.push({ azimuth: az, elevation: el ?? 0, number: "Σ", color: css(COLORS.team), ray: true });
     audBondMarks = list;
     if (msg.cancelled) audFlash = { label: "CANCELLED", cls: "uncertain", until: now + 2500 };
@@ -662,7 +662,7 @@ function audPanelUpdate(msg) {
   const live = audBeams.list.length ? audBeams.list.filter(b => !b.registered)
              : audLive && now - audLive.t < 600 ? [audLive] : [];
   const greys = live.filter(c => !confirmed.some(g => sameSound(g, c)))      // same sound as a confirmed mark: one circle
-                    .map(c => ({ azimuth: c.azimuth, elevation: c.elevation ?? 0, number: "", color: LIVE_GREY }));
+                    .map(c => ({ azimuth: c.azimuth, elevation: c.elevation ?? 0, number: "", color: LIVE_GREY, ray: 2 }));
   const registered = bond ? Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })) : [];
   audSphere?.setDirection({ azimuth: null, elevation: null }, greys.concat(registered, confirmed));
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
