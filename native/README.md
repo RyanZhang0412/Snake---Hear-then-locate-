@@ -84,6 +84,17 @@ Offline check on two LibriSpeech clips placed with the array geometry plus a wal
 | one talker | fine | same as mono, second beam stays off |
 | strong reflection, gain 0.8 | garbled | the second beam can lock onto the reflection |
 
-Cost on the Orin Nano: about 6 ms of separation per 64 ms hop, and the second recognizer. xvf_core goes from about
-48% to about 100% of one core. The array is only ~9.4 cm across, so below ~700 Hz both steering vectors are nearly
+Cost on the Orin Nano: about 6 ms of separation per 64 ms hop, plus the second recognizer. Every Vosk recognizer,
+the mono one included, decodes on its own thread, so localization never waits for a slow result. Device latency
+stays at about 13 ms median and under 20 ms max in solo, Duel and Duel with separation. xvf_core uses about 140% CPU
+across its threads in Duel with separation. When it was all on one thread the backlog grew to 2.5 s. The array is only ~9.4 cm across, so below ~700 Hz both steering vectors are nearly
 equal and the regularization leaves the mixture in both outputs. Talkers closer than ~35° in azimuth are one beam.
+
+## Vertical angle calibration
+
+The elevation depends on the boards' relative delay. With the source at the middle plane between the boards,
+vertically matched mics are equidistant, so their GCC peak is that delay (`reference_offset`, same as
+localize.py; parity_check.py compares both). On stdin `calibrate`, xvf_core sends a `{"t":"vote","offset":x}` per
+usable window for 5 s. The engine keeps the same median/support rule as the Python path, saves calibration.json,
+and sends the new `offset` back. The game's sphere panel has the button. A fresh calibration can be undone for a
+minute (`{"type":"calibrate_undo"}`), because one done without a source at board height silently ruins elevation.
