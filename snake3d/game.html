@@ -9,6 +9,13 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: radial-gradient(ellipse at 50% 35%, #2a2433 0%, #15121b 55%, #09080b 100%); color: var(--ink); font: 15px/1.35 var(--serif); }
   canvas#cv { display: block; width: 100vw; height: 100vh; }
   body.side canvas#cv { width: calc(100vw - 340px); }
+  canvas#cv { cursor: grab; touch-action: none; } canvas#cv.dragging { cursor: grabbing; }
+  /* view compass: red tip points to the front of the room; click to reset the view */
+  #compass { position: fixed; top: 64px; right: 16px; width: 52px; height: 52px; padding: 0; border-radius: 50%; z-index: 5;
+             border: 2px solid var(--line); background: rgba(243,232,204,.92); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  body.side #compass { right: 356px; }
+  #compass .ring { fill: none; stroke: #cbb895; stroke-width: 1.5; } #compass .tip { fill: #a8322a; } #compass .tail { fill: #6b5440; }
+  #compass .hub { fill: #2a1d17; }
   /* right sidebar: settings, camera inset and sound panel stacked, never over the map */
   #sidebar { position: fixed; top: 55px; right: 0; bottom: 0; width: 340px; box-sizing: border-box; padding: 12px 12px 12px 10px;
              display: none; flex-direction: column; gap: 12px; overflow-y: auto;
@@ -125,6 +132,10 @@
 </head>
 <body>
 <canvas id="cv"></canvas>
+<button id="compass" title="Red tip = the front of the room (the default view). Drag the map to rotate, scroll to zoom. Click here, or double-click the map, to reset the view." aria-label="Reset the map view">
+  <svg viewBox="-20 -20 40 40" width="44" height="44" aria-hidden="true"><circle r="17" class="ring"/>
+    <g id="needle"><path class="tip" d="M0,-14 L5,0 L-5,0 Z"/><path class="tail" d="M0,14 L5,0 L-5,0 Z"/><circle r="2" class="hub"/></g></svg>
+</button>
 <div id="vignette"></div>
 <div id="topbar"><span class="title outline">Acoustic Snake</span><div id="players"></div>
   <div class="plate" id="objplate"><span class="gem"></span>treasures <b id="left">-</b></div>
@@ -847,6 +858,38 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+// ---------------- map view: drag to orbit, wheel to zoom, compass / double-click to reset ----------------
+const VIEW0 = { yaw: 0, pitch: 0.98, zoom: 1 };
+const view = { ...VIEW0, resetting: false };
+{
+  let drag = null;
+  cv.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY]; view.resetting = false; cv.setPointerCapture(e.pointerId); cv.classList.add("dragging"); });
+  cv.addEventListener("pointermove", e => {
+    if (!drag) return;
+    view.yaw -= (e.clientX - drag[0]) * 0.006;
+    view.pitch = Math.min(1.45, Math.max(0.3, view.pitch + (e.clientY - drag[1]) * 0.004));
+    drag = [e.clientX, e.clientY];
+  });
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) cv.addEventListener(ev, () => { drag = null; cv.classList.remove("dragging"); });
+  cv.addEventListener("wheel", e => { e.preventDefault(); view.resetting = false; view.zoom = Math.min(1.8, Math.max(0.45, view.zoom * Math.exp(e.deltaY * 0.001))); }, { passive: false });
+  cv.addEventListener("dblclick", () => { view.resetting = true; });
+  $("compass").onclick = () => { view.resetting = true; };
+}
+function stepView() {
+  if (!view.resetting) return;
+  const dyaw = Math.atan2(Math.sin(VIEW0.yaw - view.yaw), Math.cos(VIEW0.yaw - view.yaw));   // the short way round
+  view.yaw += dyaw * 0.18; view.pitch += (VIEW0.pitch - view.pitch) * 0.18; view.zoom += (VIEW0.zoom - view.zoom) * 0.18;
+  if (Math.abs(dyaw) < 1e-3 && Math.abs(VIEW0.pitch - view.pitch) < 1e-3 && Math.abs(VIEW0.zoom - view.zoom) < 1e-3) { Object.assign(view, VIEW0); view.resetting = false; }
+}
+function updateCompass(VP) {
+  // project the room centre and a point towards the front (-z in GL) to find where "front" is on screen
+  const P = p => { const w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15];
+                   return [(VP[0] * p[0] + VP[4] * p[1] + VP[8] * p[2] + VP[12]) / w, (VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13]) / w]; };
+  const a = P([0, 0, 0]), b = P([0, 0, -2]), asp = cv.width / cv.height;
+  const deg = Math.atan2((b[0] - a[0]) * asp, b[1] - a[1]) * 180 / Math.PI;
+  $("needle").setAttribute("transform", `rotate(${deg.toFixed(1)})`);
+}
+
 function draw(time) {
   const dpr = devicePixelRatio || 1, w = cv.clientWidth * dpr, h = cv.clientHeight * dpr;
   if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
@@ -854,10 +897,13 @@ function draw(time) {
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
   const A = level.meta.arena, span = Math.max(A.half_x, A.half_y) * 2;
-  const pitch = 0.98, fov = 0.85, dist = span * 1.12 / Math.min(1, (w / h) / 1.3);   // fixed camera from the near side
-  const look = [0, 0.4, span * 0.1];
-  const eye = [look[0], look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch)];
+  // default: from the near side (yaw 0); the user can orbit around the room centre and zoom
+  stepView();
+  const { yaw, pitch } = view, fov = 0.85, dist = span * 1.12 / Math.min(1, (w / h) / 1.3) * view.zoom;
+  const look = [span * 0.1 * Math.sin(yaw), 0.4, span * 0.1 * Math.cos(yaw)];
+  const eye = [look[0] + dist * Math.cos(pitch) * Math.sin(yaw), look[1] + dist * Math.sin(pitch), look[2] + dist * Math.cos(pitch) * Math.cos(yaw)];
   const VP = M4.mul(M4.persp(fov, w / h, 0.1, 200), M4.lookAt(eye, look, [0, 1, 0]));
+  updateCompass(VP);
   gl.useProgram(FLOOR.p); gl.uniformMatrix4fv(FLOOR.u.uVP, false, VP); gl.uniform3fv(FLOOR.u.uEye, eye);
   gl.uniform1f(FLOOR.u.uHalf, Math.max(A.half_x, A.half_y)); gl.bindVertexArray(floorVao); gl.drawArrays(gl.TRIANGLES, 0, 6);
 
