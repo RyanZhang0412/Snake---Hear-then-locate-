@@ -72,6 +72,9 @@
   #audpanel .calrow { align-items: center; margin-top: 4px; }
   #audpanel #acalst { flex: 1; margin-left: 8px; text-align: right; }
   #audpanel #acalst.busy { color: #b8862b; font-weight: 700; } #audpanel #acalst.ok { color: #2f8a4c; } #audpanel #acalst.bad { color: #a8322a; }
+  #audpanel .alegend { font-size: 11px; line-height: 1.35; color: #8a7a66; margin: -2px 0 4px; display: block; }
+  #audpanel #akw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #audpanel #adb { white-space: nowrap; margin-right: 10px; }
   #audpanel #alat { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #2a1d17; }
   #help { position: fixed; bottom: 12px; left: 16px; right: 356px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
 
@@ -133,6 +136,7 @@
 <div id="audpanel"><div class="parch">
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
   <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate, double-click to reset"></canvas>
+  <div class="arow small alegend">grey: live sound (may jump) · green: confirmed by a keyword, the snake's heading (number = player) · Bond: voices 1 2, combined Σ</div>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
   <div class="arow small pipe calrow"><button id="acalbtn" title="Hold a sound source level with the gap between the two boards, then make a steady sound (talk, hum, music) for about 5 seconds">Calibrate vertical angle</button><button id="acalundo" class="hidden" title="Put back the previous calibration">Undo</button><span id="acalst">—</span></div>
   <div class="arow small"><span id="alive">live sound: —</span></div>
@@ -340,6 +344,7 @@ async function loadKeywords() {
   } catch {}
 }
 const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
+const VOICE_COLORS = [css(COLORS.p1), css(COLORS.p2), "#e87ba4", "#6250d6"];   // Bond voices 1-4 on the sphere
 let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
 const GOAL_TIME = +(Q.get("time") || 180), PELLET_TIME = 3;
 const bestKey = () => `acoustic-snake-best-${LEVEL_DIR}`;
@@ -476,7 +481,7 @@ async function startCamera() {
 // ---------------- live localization panel (audio mode) ----------------
 // Shows what the Jetson actually hears, with the Jetson page's own sphere (../sphere.js, served by app.py).
 // Azimuth is the array convention: 0° = USB-C side = front of the game, clockwise from above.
-let audSphere = null, audKey = { az: null, el: null, t: 0 }, audMark = null;
+let audSphere = null, audKey = { az: null, el: null, t: 0 };
 function audPanel(on) {
   $("audpanel").style.display = on ? "block" : "none";
   if (!on || audSphere) return;
@@ -498,7 +503,16 @@ function audPanel(on) {
 function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
 const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
-let audKwMs = null;
+let audKwMs = null, audFlash = null, audLive = null, audConfirmed = {}, audBondMarks = [];
+const CONFIRMED_GREEN = "#2f8a4c", LIVE_GREY = "#a99a88";
+const LIVE_STATUS = { tracking: ["LISTENING", "uncertain"], active: ["LISTENING", "uncertain"], uncertain: ["LISTENING", "uncertain"],
+                      quiet: ["QUIET", ""], learning: ["LEARNING", ""] };
+const SAME_SOUND = Math.cos(20 * Math.PI / 180);       // closer than this: the same sound, draw one circle
+function sameSound(a, b) {
+  const v = d => { const az = d.azimuth * Math.PI / 180, el = (d.elevation ?? 0) * Math.PI / 180;
+                   return [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)]; };
+  const p = v(a), q = v(b); return p[0] * q[0] + p[1] * q[1] + p[2] * q[2] >= SAME_SOUND;
+}
 let bondSwitched = false;
 function audPipeline(name, available, status) {
   // spoken Bond needs the C++ two-talker separation: switch once when the game starts in that mode
@@ -589,38 +603,61 @@ function audPanelUpdate(msg) {
   if (msg.calibration) audCalibration(msg.calibration, msg.calibration_votes, msg.offset_samples, msg.undo_offset);
   const az = Number.isFinite(msg.azimuth_cw_deg) ? msg.azimuth_cw_deg : null;
   const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
-  // The sphere shows where the last keyword (or registered clap) came from and keeps it until the next one.
-  // Continuous tracking of any sound is only listed as "live sound" underneath.
-  if (msg.event && msg.event !== "bond_register") {
+  // Sphere and readouts follow one rule (legend under the sphere):
+  //   grey  = where sound is right now: the live estimate, or each separated talker in Duel/Bond. It may jump.
+  //   green = confirmed by a keyword, i.e. where the snake was sent. It only changes on the next keyword
+  //           (Duel: one per player, with the number). The tracker's "tracking" is NOT confirmed: any sound locks it
+  //           for a few hundred ms, so it stays grey.
+  //   Bond  = the voices of the last command (1, 2 in their player colours) and their combined direction Σ in gold.
+  // The azimuth/elevation readout shows the confirmed direction only.
+  const bond = cfg.players === 2 && cfg.mp === "coop";
+  if (!msg.event) {
+    const top = (msg.candidates || []).find(c => Number.isFinite(c.azimuth_cw_deg));
+    audLive = az !== null ? { azimuth: az, elevation: el ?? 0, t: now }
+            : top && msg.source !== "quiet" ? { azimuth: top.azimuth_cw_deg, elevation: top.elevation_deg ?? 0, t: now } : null;
+    $("alive").textContent = `live sound: ${audLive ? `${fmtAz(audLive.azimuth)} ${fmtEl(audLive.elevation)}` : "—"}`;
+  }
+  const steered = msg.event && msg.event !== "bond_register" && !msg.cancelled && az !== null;
+  if (steered) {
     audKey = { az, el, t: now };
-    if (msg.event === "speech") $("akw").textContent = `heard "Snake" at ${fmtAz(az)}`;
-  } else $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
+    audFlash = { label: { coop_word: "BOND", coop_clap: "CLAP" }[msg.event] || "KEYWORD", cls: "tracking", until: now + 2500 };
+  }
+  if (steered && (msg.event === "speech" || msg.event === "keyword")) {
+    const pl = msg.event === "keyword" ? msg.player || 1 : 1;
+    audConfirmed["p" + pl] = { azimuth: az, elevation: el ?? 0, number: cfg.players === 2 ? String(pl) : "", color: CONFIRMED_GREEN };
+    $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `heard "Snake" at ${fmtAz(az)}`;
+  }
   if (msg.event === "coop_word") {
-    // spoken Bond: one mark per voice in the vector sum; the sphere's main dot is the resultant
-    const list = (msg.contributors || []).map(c => ({ azimuth: c.azimuth, elevation: c.elevation, number: (c.keyword || "?")[0].toUpperCase(),
-                                                       color: css(COLORS.team) }));
-    audMark = { until: now + 2500, list };
+    // spoken Bond: each voice in its own colour, and the combined direction in the Bond snake's gold with a ray
+    const list = (msg.contributors || []).map((c, i) => ({ azimuth: c.azimuth, elevation: c.elevation, number: String(i + 1),
+                                                            color: VOICE_COLORS[i % VOICE_COLORS.length] }));
+    if (!msg.cancelled && az !== null) list.push({ azimuth: az, elevation: el ?? 0, number: "Σ", color: css(COLORS.team), ray: true });
+    audBondMarks = list;
+    if (msg.cancelled) audFlash = { label: "CANCELLED", cls: "uncertain", until: now + 2500 };
     const who = (msg.contributors || []).map(c => `"${c.keyword}" ${fmtAz(c.azimuth)} ${Math.round(c.share * 100)}%`).join(" + ");
     $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going` : `${who} → ${fmtAz(az)}`;
-    if (msg.cancelled) audKey = { az: audKey.az, el: audKey.el, t: now };
   }
-  if (msg.event === "keyword" || msg.event === "coop_clap") {
-    const pl = msg.player || 1;
-    audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: msg.event === "keyword" ? pl : "•",
-                color: msg.event === "keyword" ? css(COLORS["p" + pl] || COLORS.p1) : css(COLORS.team) }] };
-    $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `clap → ${fmtAz(az)}`;
+  if (msg.event === "coop_clap" && az !== null) {
+    audBondMarks = [{ azimuth: az, elevation: el ?? 0, number: "•", color: css(COLORS.team), ray: true }];
+    $("akw").textContent = `clap → ${fmtAz(az)}`;
   }
-  // two-talker beams (C++ Duel): faint marks where each separated voice comes from
+  if (msg.event === "bond_register")
+    audFlash = msg.error ? { label: "TOO CLOSE", cls: "uncertain", until: now + 2500 } : { label: "REGISTERED", cls: "tracking", until: now + 2500 };
+  // separated talkers (C++ Duel / Bond): grey, they are live too
   if (Array.isArray(msg.beams)) audBeams = { list: msg.beams.filter(b => b.on), t: now };
   if (now - audBeams.t > 1500) audBeams.list = [];
   $("abeams").textContent = audBeams.list.length ? `talkers: ${audBeams.list.map(b => fmtAz(b.azimuth)).join(" · ")}` : "";
-  const marks = (audMark && now < audMark.until ? audMark.list : []).concat(
-    audBeams.list.filter(b => !b.registered).map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })),
-    Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })));
-  audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
+  const confirmed = bond ? audBondMarks : Object.values(audConfirmed);
+  const live = audBeams.list.length ? audBeams.list.filter(b => !b.registered)
+             : audLive && now - audLive.t < 600 ? [audLive] : [];
+  const greys = live.filter(c => !confirmed.some(g => sameSound(g, c)))      // same sound as a confirmed mark: one circle
+                    .map(c => ({ azimuth: c.azimuth, elevation: c.elevation ?? 0, number: "", color: LIVE_GREY }));
+  const registered = bond ? Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })) : [];
+  audSphere?.setDirection({ azimuth: null, elevation: null }, greys.concat(registered, confirmed));
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
-  if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : msg.event === "coop_word" ? "BOND" : "KEYWORD", "tracking");
-  else audSource((msg.source || "—").toUpperCase(), msg.source === "tracking" ? "" : msg.source);
+  // status pill: green only right after a confirmed direction; amber = sound but nothing confirmed; grey = quiet
+  if (audFlash && now < audFlash.until) audSource(audFlash.label, audFlash.cls);
+  else if (!msg.event) { const [label, cls] = LIVE_STATUS[msg.source] || ["—", ""]; audSource(label, cls); }
   const pos = db => Math.max(0, Math.min(100, (db + 90) / 70 * 100));   // -90 .. -20 dBFS across the bar
   if (Number.isFinite(msg.level_dbfs)) { $("alev").style.width = pos(msg.level_dbfs) + "%"; $("adb").textContent = `${msg.level_dbfs.toFixed(0)} dBFS`; }
   if (Number.isFinite(msg.noise_floor_dbfs)) $("anoise").style.left = pos(msg.noise_floor_dbfs) + "%";
