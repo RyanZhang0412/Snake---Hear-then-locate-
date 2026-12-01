@@ -22,8 +22,13 @@ from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, Speec
 from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
 from native_pipeline import NativeRunner, native_available
 
-# spoken Bond (C++ pipeline): words within a second add up; same speaker = within 35 deg; cancel below 25% of the forces
-BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = 1.0, 35., .25
+# spoken Bond (C++ pipeline): both players say the same word; words within a second add up; same speaker = within
+# 35 deg; cancel below 25% of the forces. The same word on the other separated output within 0.6 s at under 35% of
+# the louder one's level is that talker leaking through, not a second player.
+BOND_WORD, BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = "snake", 1.0, 35., .25
+LEAK_WINDOW_S, LEAK_RATIO = .6, .35
+# Duel: the same keyword again within 0.6 s is the same player (or their voice leaking into the other output)
+DUEL_COOLDOWN_S = .6
 
 
 def _unit_cw(azimuth, elevation):
@@ -728,8 +733,7 @@ class Engine:
         pid, number = player
         now = time.monotonic()
         with self.lock:
-            # same 350 ms per-player cooldown the Python router uses
-            if now - self.duel_last.get(pid, -1e9) < .35:
+            if now - self.duel_last.get(pid, -1e9) < DUEL_COOLDOWN_S:
                 return
             self.duel_last[pid] = now
             self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
@@ -738,18 +742,14 @@ class Engine:
                                extra={"player_id": pid, "keyword": keyword, "event_source": "native",
                                       "beam": message.get("beam"), "beams": message.get("beams")})
 
-    def _bond_words(self):
-        """Words that count in the spoken Bond mode: "snake" plus the roster keywords."""
-        return {"snake", *self._keyword_players()}
-
     def _native_bond_word(self, keyword, direction, message):
-        """Spoken Bond: every word heard in the last second pulls the one snake towards its speaker.
+        """Spoken Bond: both players say the same word; every one heard in the last second pulls the snake.
 
         Each separated talker is a force along their direction, weighted by how loud the word was (RMS of the
-        separated output, the same idea as the clap version). A talker repeating a word within 35 degrees replaces
+        separated output, the same idea as the clap version). A talker repeating the word within 35 degrees replaces
         their own earlier force. Near-cancelling forces leave the heading alone; the snake keeps going.
         """
-        if keyword not in self._bond_words() or direction is None or direction.get("azimuth") is None:
+        if keyword != BOND_WORD or direction is None or direction.get("azimuth") is None:
             return
         now = time.monotonic()
         az, el = float(direction["azimuth"]), float(direction.get("elevation") or 0.)
@@ -757,6 +757,11 @@ class Engine:
         with self.lock:
             words = [w for w in self.bond_words if now - w["t"] < BOND_WINDOW_S
                      and abs((w["azimuth"] - az + 180) % 360 - 180) >= BOND_SAME_DEG]
+            # one loud talker heard on both separated outputs: keep the real one, drop the faint copy
+            fresh = [w for w in words if now - w["t"] < LEAK_WINDOW_S]
+            if any(weight < LEAK_RATIO * w["weight"] for w in fresh):
+                return
+            words = [w for w in words if not (now - w["t"] < LEAK_WINDOW_S and w["weight"] < LEAK_RATIO * weight)]
             words.append({"t": now, "azimuth": az, "elevation": el, "weight": weight, "keyword": keyword})
             self.bond_words = words
             self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
