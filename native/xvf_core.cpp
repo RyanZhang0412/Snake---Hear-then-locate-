@@ -1041,6 +1041,40 @@ struct MultiSource {
   }
 };
 
+// speech_events.suppress_noise, streaming: 512-sample Hann frames every 256 samples; each bin keeps
+// sqrt(clip(1 - 1.6 * noise / power, .04, 1)) of itself (the floor keeps weak consonants), overlap-added with the
+// squared-window normalisation. Adds 256 samples (16 ms) of delay.
+struct SpeechCleaner {
+  static constexpr int F = FRAME, H = FRAME / 2, NB = FRAME / 2 + 1;
+  double win[F], in[F]{}, ola[F]{}, wt[F]{};
+  std::vector<double> pending;
+  SpeechCleaner() { for (int n = 0; n < F; n++) win[n] = 0.5 - 0.5 * cos(2 * M_PI * n / (F - 1)); }
+  void reset() { std::fill(in, in + F, 0); std::fill(ola, ola + F, 0); std::fill(wt, wt + F, 0); pending.clear(); }
+  // x in raw sample units; profile = noise power per bin (same units and taper as Localizer::measure)
+  std::vector<double> feed(const std::vector<double> &x, const std::vector<double> &profile) {
+    pending.insert(pending.end(), x.begin(), x.end());
+    std::vector<double> out; std::vector<cplx> buf(F);
+    size_t used = 0;
+    while (pending.size() - used >= (size_t)H) {
+      std::memmove(in, in + H, sizeof(double) * (F - H));
+      std::memcpy(in + F - H, pending.data() + used, sizeof(double) * H); used += H;
+      for (int n = 0; n < F; n++) buf[n] = cplx(in[n] * win[n], 0);
+      fft(buf, false);
+      for (int k = 0; k < NB; k++) {
+        double g = sqrt(std::clamp(1.0 - 1.6 * profile[k] / std::max(std::norm(buf[k]), 1.0), .04, 1.0));
+        buf[k] *= g; if (k > 0 && k < F / 2) buf[F - k] = std::conj(buf[k]);
+      }
+      fft(buf, true);
+      for (int n = 0; n < F; n++) { ola[n] += buf[n].real() * win[n]; wt[n] += win[n] * win[n]; }
+      for (int n = 0; n < H; n++) out.push_back(ola[n] / std::max(wt[n], 1e-8));
+      std::memmove(ola, ola + H, sizeof(double) * (F - H)); std::fill(ola + F - H, ola + F, 0);
+      std::memmove(wt, wt + H, sizeof(double) * (F - H)); std::fill(wt + F - H, wt + F, 0);
+    }
+    pending.erase(pending.begin(), pending.begin() + used);
+    return out;
+  }
+};
+
 // one recognizer thread per separated output: two Vosk decoders plus localization don't fit one core's 64 ms hop
 struct SpotWorker {
   struct Chunk { std::vector<float> pcm; Estimate dir; std::string beams; double arrival; double tw;
@@ -1099,7 +1133,7 @@ struct SpotWorker {
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
   std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
-  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed; bool multi = false;
+  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed, cleantest; bool multi = false;
 };
 
 static void process_selftest(const Args &a) {
@@ -1169,6 +1203,54 @@ static void process_multitest(const Args &a) {
   }
 }
 
+static void process_cleantest(const Args &a) {
+  // one talker in noise (raw int32 x 8, the first second noise only): Vosk on the plain four-mic average vs the
+  // keyword path's delay-and-sum + spectral suppression. --fixed "az,el" gives the talker's direction.
+  FILE *f = fopen(a.cleantest.c_str(), "rb"); if (!f) { fprintf(stderr, "bad cleantest file\n"); exit(2); }
+  std::vector<int32_t> audio; int32_t buf[4096];
+  for (size_t n; (n = fread(buf, 4, 4096, f)) > 0;) audio.insert(audio.end(), buf, buf + n);
+  fclose(f);
+  size_t ns = audio.size() / NCH; Localizer L(a.array);
+  std::vector<double> corr, profile, noise; double lv[2];
+  std::vector<int32_t> win(audio.begin(), audio.begin() + (size_t)WINDOW * NCH);
+  L.measure(win, nullptr, corr, lv, profile); noise = profile;                    // first 256 ms: background only
+  double az = 0, el = 0; bool steer = sscanf(a.fixed.c_str(), "%lf,%lf", &az, &el) == 2;
+  double delay[4] = {0, 0, 0, 0};
+  if (steer) {
+    double ar = az * M_PI / 180, er = el * M_PI / 180, u[3] = {cos(er) * cos(ar), cos(er) * sin(ar), sin(er)}, cen[3] = {0, 0, 0};
+    for (int c = 0; c < 4; c++) for (int q = 0; q < 3; q++) cen[q] += L.pos[c][q] / 4;
+    for (int c = 0; c < 4; c++) { double d = 0; for (int q = 0; q < 3; q++) d += (L.pos[c][q] - cen[q]) * u[q]; delay[c] = d * RATE / 343.0; }
+  }
+  VoskSpotter plain, clean;
+  if (!(plain.init(a.voskModel, a.words) && clean.init_shared(plain, a.words))) { fprintf(stderr, "vosk\n"); exit(2); }
+  SpeechCleaner cl; std::vector<double> prof(SpeechCleaner::NB);
+  for (int k = 0; k < SpeechCleaner::NB; k++) { double m = 0; for (int c = 0; c < 4; c++) m += noise[(size_t)c * SpeechCleaner::NB + k]; prof[k] = m / 4 / 2; }
+  double agc[2] = {1e-4, 1e-4};
+  auto norm = [&](std::vector<float> &x, double &pk) {
+    double m = 0; for (float v : x) m = std::max(m, (double)std::fabs(v));
+    pk = std::max(m, pk * pow(.5, x.size() / (3.0 * RATE))); double g = std::min(.5 / std::max(pk, 1e-6), a.kwsGainMax);
+    for (auto &v : x) v = (float)std::clamp(v * g, -1.0, 1.0);
+  };
+  for (size_t s0 = 4; s0 + HOP + 4 <= ns; s0 += HOP) {
+    std::vector<float> p(HOP); std::vector<double> r(HOP);
+    for (int i = 0; i < HOP; i++) {
+      double v = 0, w = 0;
+      for (int c = 0; c < 4; c++) {
+        v += audio[(s0 + i) * NCH + c];
+        double t = (double)(s0 + i) - delay[c]; size_t i0 = (size_t)floor(t); double fr = t - i0;
+        w += (1 - fr) * audio[i0 * NCH + c] + fr * audio[(i0 + 1) * NCH + c];
+      }
+      p[i] = (float)(v / 4 / FULL_SCALE); r[i] = w / 4;
+    }
+    r = cl.feed(r, prof);
+    std::vector<float> q(r.size()); for (size_t i = 0; i < r.size(); i++) q[i] = (float)(r[i] / FULL_SCALE);
+    norm(p, agc[0]); norm(q, agc[1]);
+    plain.feed(p); clean.feed(q);
+  }
+  plain.finish(); clean.finish();
+  printf("PLAIN: %s\nCLEAN: %s\n", plain.transcript.c_str(), clean.transcript.c_str());
+}
+
 int main(int argc, char **argv) {
   Args a;
   for (int i = 1; i < argc; i++) {
@@ -1181,13 +1263,14 @@ int main(int argc, char **argv) {
     else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
     else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
-    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v(); else if (k == "--fixed") a.fixed = v();
+    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v(); else if (k == "--fixed") a.fixed = v(); else if (k == "--cleantest") a.cleantest = v();
     else { fprintf(stderr, "unknown argument %s\n", k.c_str()); return 2; }
   }
   if (HOP < 256 || HOP > WINDOW || WINDOW % HOP) { fprintf(stderr, "--hop must divide 4096 and be >= 256\n"); return 2; }
   crc_init();
   if (!a.selftest.empty()) { process_selftest(a); return 0; }
   if (!a.multitest.empty()) { process_multitest(a); return 0; }
+  if (!a.cleantest.empty()) { process_cleantest(a); return 0; }
   g_sock = socket(AF_INET, SOCK_DGRAM, 0); g_dest.sin_family = AF_INET; g_dest.sin_port = htons(a.udp); g_dest.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
   Localizer L(a.array);
@@ -1244,6 +1327,7 @@ int main(int argc, char **argv) {
   std::deque<std::pair<double, Estimate>> recent;     // (time, estimate) of active windows, for the keyword direction
   long long fedUntil = -1;                              // last sample index already fed to the keyword spotter
   bool multiWas = false; double sepAgc[2] = {1e-4, 1e-4};
+  SpeechCleaner cleaner; Estimate lastShown; double lastShownT = -1e9;   // keyword audio: steer + denoise (with --denoise)
   double agcPeak = 1e-4, kwsGainMax = a.kwsGainMax;
   std::vector<Record> recs; std::pair<double, std::vector<uint8_t>> item;
   std::vector<double> corr, profile;
@@ -1301,6 +1385,7 @@ int main(int argc, char **argv) {
           else {
             est = L.direction(corr, w.phase, off); hasEst = true;
             hasShown = tracker.update(&est, tw, shown);
+            if (hasShown) { lastShown = shown; lastShownT = tw; }
             source = hasShown ? "tracking" : "uncertain";
             if (hasShown) lastDirection = tw;
             if (auto pe = phrase_estimate(est)) recent.emplace_back(tw, *pe);
@@ -1337,15 +1422,38 @@ int main(int argc, char **argv) {
                 x.clear();
               }
             } else if (end > from) {
-              // the louder board, its four mics averaged; slow AGC so quiet speech reaches the spotter's range
+              // the louder board's four mics; slow AGC so quiet speech reaches the spotter's range
               double e[2] = {0, 0};
               for (long long s = from; s < end; s++) for (int c = 0; c < NCH; c++) { double v = w.audio[(s - w.origin) * NCH + c]; e[c / 4] += v * v; }
               int b = e[1] > e[0];
-              std::vector<float> mono(end - from); double pk = 0;
-              for (long long s = from; s < end; s++) {
-                double v = 0; for (int c = 0; c < 4; c++) v += w.audio[(s - w.origin) * NCH + 4 * b + c]; v /= 4 * FULL_SCALE;
-                mono[s - from] = (float)v; pk = std::max(pk, std::fabs(v));
+              // like speech_events.speech_audio: with denoise on and a learned noise profile, align the four mics on the
+              // tracked direction (delay-and-sum; within one board, so no cross-board offset is needed) and suppress
+              // the persistent background; without a recent direction, just average them
+              bool clean = dn && hasNoise;
+              double delay[4] = {0, 0, 0, 0};
+              if (clean && tw - lastShownT < 1.0 && lastShown.hasAz) {
+                double az = lastShown.az * M_PI / 180, el = (lastShown.hasEl ? lastShown.el : 0) * M_PI / 180;
+                double u[3] = {cos(el) * cos(az), cos(el) * sin(az), sin(el)}, cen[3] = {0, 0, 0};
+                for (int c = 0; c < 4; c++) for (int q = 0; q < 3; q++) cen[q] += L.pos[4 * b + c][q] / 4;
+                for (int c = 0; c < 4; c++) { double d = 0; for (int q = 0; q < 3; q++) d += (L.pos[4 * b + c][q] - cen[q]) * u[q]; delay[c] = d * RATE / 343.0; }
               }
+              std::vector<double> raw(end - from);
+              for (long long s = from; s < end; s++) {
+                double v = 0;
+                for (int c = 0; c < 4; c++) {
+                  double t = (double)(s - w.origin) - delay[c];          // x_c(t - delay_c): the earlier mic waits
+                  long long i0 = std::clamp((long long)floor(t), 0LL, (long long)WINDOW - 2); double fr = std::clamp(t - i0, 0.0, 1.0);
+                  v += (1 - fr) * w.audio[i0 * NCH + 4 * b + c] + fr * w.audio[(i0 + 1) * NCH + 4 * b + c];
+                }
+                raw[s - from] = v / 4;
+              }
+              if (clean) {
+                std::vector<double> prof(SpeechCleaner::NB);
+                for (int k = 0; k < SpeechCleaner::NB; k++) { double m = 0; for (int c = 0; c < 4; c++) m += noiseSpec[(size_t)(4 * b + c) * SpeechCleaner::NB + k]; prof[k] = m / 4 / 2; }
+                raw = cleaner.feed(raw, prof);
+              } else cleaner.reset();
+              std::vector<float> mono(raw.size()); double pk = 0;
+              for (size_t i = 0; i < raw.size(); i++) { double v = raw[i] / FULL_SCALE; mono[i] = (float)v; pk = std::max(pk, std::fabs(v)); }
               agcPeak = std::max(pk, agcPeak * pow(.5, (end - from) / (3.0 * RATE)));   // peak halves every 3 s
               double gain = std::min(.5 / std::max(agcPeak, 1e-6), kwsGainMax);
               for (auto &x : mono) x = (float)std::clamp(x * gain, -1.0, 1.0);
