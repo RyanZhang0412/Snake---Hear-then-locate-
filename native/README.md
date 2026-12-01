@@ -112,3 +112,23 @@ xvf_core doesn't de-duplicate words; the engine does, because only it knows the 
 again within 0.6 s is the same player, or their voice leaking into the other output. In Bond the same word on the
 other output within 0.6 s at under 35% of the louder one's level is a leak, not a second player. The game switches
 to the C++ pipeline by itself when Bond starts with microphones. The clap version still runs on the Python pipeline.
+
+### Registered Bond players
+
+Optional, up to 4 players: each one presses their P button in the panel and says "snake" alone. The blind search
+finds that direction, and the engine keeps it, at least 35° from the others. xvf_core then gets
+`fixed az,el;az,el;...`. Voting stops, and every frame is separated with one steering vector per registered
+direction, with a K×K ridge least-squares per bin and K ≤ 4. Each output has its own recognizer thread.
+`fixed none` and the Clear button go back to the blind search. While someone registers, the search is blind again,
+since the new player has no beam yet. Offline, `--multitest ... --fixed "45,10;200,0"`:
+
+| case | blind search | registered |
+|---|---|---|
+| 2 talkers, strong wall reflection 0.8 | second output mostly garbage | both mostly readable |
+| 3 talkers, 45° / 165° / 285° | only 2 outputs | all three separated |
+| 2 talkers, normal room | very good | same |
+| registered 15° off | n/a | slightly worse, still usable |
+| separation cost per 64 ms hop | ~7 ms | ~1.6–2 ms, no voting |
+
+The Jetson has no RTC. After a reboot its clock can be behind the binary's mtime, and `cmake --build` then skips a
+changed xvf_core.cpp. Deploy with `cmake --build native/build --clean-first`.

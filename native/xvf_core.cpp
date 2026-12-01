@@ -8,7 +8,7 @@
 //
 // app.py starts this program when the pipeline is switched to "cpp" and relays its output to the WebSocket.
 // Output: one JSON object per UDP datagram to 127.0.0.1:--udp (see native/README.md). Input: lines on stdin
-// ("quit", "offset <samples>", "denoise 0|1", "multi 0|1", "calibrate").
+// ("quit", "offset <samples>", "denoise 0|1", "multi 0|1", "calibrate", "fixed az,el;az,el|none").
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -804,7 +804,7 @@ struct VoskSpotter {
 // the other), and each output feeds its own keyword recognizer. The array is ~9.4 cm wide, so below ~700 Hz the
 // two steering vectors are nearly equal and the regularization leaves the mixture in both outputs.
 struct MultiSource {
-  static constexpr int F = 512, STEP = 256, NB = F / 2 + 1, NA = 72, NE = 6, ND = NA * NE, PAST = 40;
+  static constexpr int F = 512, STEP = 256, NB = F / 2 + 1, NA = 72, NE = 6, ND = NA * NE, PAST = 40, MAXB = 4;
   static constexpr double VOTE_LO = 800, VOTE_HI = 4000, SEP_LO = 250, COHERENCE = .55;
   static constexpr double MATCH_DEG = 30, SEP_DEG = 35, HOLD_S = 1.2, DECAY_S = .5, BG_S = 10, MIN_PEAK = 100, SECOND = .25, RIDGE = .8;
   static constexpr double ABOVE_NOISE = 8, REPLACE = 2;
@@ -814,11 +814,12 @@ struct MultiSource {
   std::vector<std::vector<int>> near;                    // grid neighbours within 12 deg, for peak smoothing
   std::vector<double> hist, bg, noise, inbuf, pending;   // bg: slow copy of hist, cancels steady sources (fans)
   struct Beam { bool on = false; double seen = -1e9, az = 0, el = 0, u[3]{1, 0, 0}, votes = 0; };
-  Beam beam[2];
-  std::vector<double> ola[2];
+  Beam beam[MAXB];                                       // blind search uses 0-1; registered directions up to MAXB
+  std::vector<double> ola[MAXB];
+  std::vector<std::array<double, 2>> fixedDirs;          // registered (azimuth, elevation): no search, beams stay put
   struct Past { std::vector<cplx> X; double corr; };
   std::deque<Past> past;
-  std::vector<float> out[2];
+  std::vector<float> out[MAXB];
   long long frames = 0;
 
   explicit MultiSource(const Localizer &L) {
@@ -841,7 +842,20 @@ struct MultiSource {
   }
   static double dot(const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
   static double az_gap(double a, double b) { return std::fabs(fmod(a - b + 540, 360) - 180); }
-  void reset() { std::fill(hist.begin(), hist.end(), 0); std::fill(bg.begin(), bg.end(), 0); for (auto &b : beam) b.on = false; past.clear(); pending.clear(); }
+  void reset() {
+    std::fill(hist.begin(), hist.end(), 0); std::fill(bg.begin(), bg.end(), 0); for (auto &b : beam) b.on = false; past.clear(); pending.clear();
+    for (auto &o : ola) std::fill(o.begin(), o.end(), 0);
+    apply_fixed();
+  }
+  // registered players: one beam per registered direction, always on; an empty list goes back to the blind search
+  void set_fixed(const std::vector<std::array<double, 2>> &dirs) { fixedDirs.assign(dirs.begin(), dirs.begin() + std::min(dirs.size(), (size_t)MAXB)); reset(); }
+  void apply_fixed() {
+    for (size_t b = 0; b < fixedDirs.size(); b++) {
+      double az = fixedDirs[b][0] * M_PI / 180, el = fixedDirs[b][1] * M_PI / 180, u[3] = {cos(el) * cos(az), cos(el) * sin(az), sin(el)};
+      beam[b].on = true; set_beam((int)b, u, 0, 0);
+    }
+  }
+  bool fixed() const { return !fixedDirs.empty(); }
 
   // interleaved int32 samples (n x NCH); corr = lower-board delay in samples (offset - phase, as in Localizer)
   void feed(const int32_t *x, size_t n, double corr, double now) {
@@ -876,6 +890,7 @@ struct MultiSource {
       for (int k = 0; k < NB; k++) X[(size_t)c * NB + k] = buf[k];
     }
     frames++;
+    if (fixed()) { separate(X, corr, (1 << MAXB) - 1, ola, out); return; }     // registered: nothing to search
     // ---- votes: one direction per coherent, above-noise bin
     double decay = exp(-STEP / (DECAY_S * RATE)), bgDecay = exp(-STEP / (BG_S * RATE));
     for (auto &h : hist) h *= decay;
@@ -905,6 +920,20 @@ struct MultiSource {
     // ---- separate this frame
     past.push_back({X, corr}); if ((int)past.size() > PAST) past.pop_front();
     separate(X, corr, 0b11, ola, out);
+  }
+
+  // small dense complex solve (K <= MAXB), partial pivoting
+  static void solve(cplx G[MAXB][MAXB], cplx b[MAXB], int K) {
+    for (int i = 0; i < K; i++) {
+      int p = i; for (int r = i + 1; r < K; r++) if (std::abs(G[r][i]) > std::abs(G[p][i])) p = r;
+      if (p != i) { for (int c = 0; c < K; c++) std::swap(G[i][c], G[p][c]); std::swap(b[i], b[p]); }
+      for (int r = i + 1; r < K; r++) {
+        cplx f = G[r][i] / G[i][i];
+        for (int c = i; c < K; c++) G[r][c] -= f * G[i][c];
+        b[r] -= f * b[i];
+      }
+    }
+    for (int i = K - 1; i >= 0; i--) { for (int c = i + 1; c < K; c++) b[i] -= G[i][c] * b[c]; b[i] /= G[i][i]; }
   }
 
   void peak_dir(int d, double u[3], double &votes) const {
@@ -963,8 +992,8 @@ struct MultiSource {
   }
   // a talker's first ~0.6 s happened before their beam existed: rebuild that stretch for the new beam
   void replay(int b) {
-    std::vector<double> o[2]; o[0].assign(F, 0); o[1].assign(F, 0);
-    std::vector<float> r[2];
+    std::vector<double> o[MAXB]; for (auto &x : o) x.assign(F, 0);
+    std::vector<float> r[MAXB];
     // the newest frame is separated by frame() right after this, so leave it out
     for (size_t i = 0; i < past.size(); i++) separate(past[i].X, past[i].corr, 1 << b, o, r);
     out[b].insert(out[b].end(), r[b].begin(), r[b].end());
@@ -972,26 +1001,23 @@ struct MultiSource {
   }
 
   void separate(const std::vector<cplx> &X, double corr, int mask, std::vector<double> *o, std::vector<float> *dst) {
-    std::vector<cplx> S[2]; S[0].assign(F, 0); S[1].assign(F, 0);
-    bool on0 = beam[0].on, on1 = beam[1].on;
-    cplx a0[NCH], a1[NCH];
-    for (int k = ks; k < NB - 1 && (on0 || on1); k++) {
-      if (on0) steering(beam[0].u, k, corr, a0);
-      if (on1) steering(beam[1].u, k, corr, a1);
-      cplx b0 = 0, b1 = 0, g = 0;
-      for (int c = 0; c < NCH; c++) {
-        cplx x = X[(size_t)c * NB + k];
-        if (on0) b0 += std::conj(a0[c]) * x;
-        if (on1) b1 += std::conj(a1[c]) * x;
-        if (on0 && on1) g += std::conj(a0[c]) * a1[c];
+    // per bin: least-squares amplitudes of every active beam's steering vector (ridge-regularized); one active
+    // beam is plain delay-and-sum
+    std::vector<cplx> S[MAXB]; for (auto &x : S) x.assign(F, 0);
+    int idx[MAXB], K = 0; for (int b = 0; b < MAXB; b++) if (beam[b].on) idx[K++] = b;
+    cplx A[MAXB][NCH], G[MAXB][MAXB], bv[MAXB];
+    for (int k = ks; k < NB - 1 && K; k++) {
+      for (int i = 0; i < K; i++) steering(beam[idx[i]].u, k, corr, A[i]);
+      for (int i = 0; i < K; i++) { bv[i] = 0; for (int c = 0; c < NCH; c++) bv[i] += std::conj(A[i][c]) * X[(size_t)c * NB + k]; }
+      if (K == 1) { S[idx[0]][k] = bv[0] / (double)NCH; continue; }
+      for (int i = 0; i < K; i++) for (int j = 0; j < K; j++) {
+        cplx g = 0; for (int c = 0; c < NCH; c++) g += std::conj(A[i][c]) * A[j][c];
+        G[i][j] = g + (i == j ? RIDGE : 0.0);
       }
-      if (on0 && on1) {
-        double dg = NCH + RIDGE, det = dg * dg - std::norm(g);
-        S[0][k] = (dg * b0 - g * b1) / det; S[1][k] = (dg * b1 - std::conj(g) * b0) / det;
-      } else if (on0) S[0][k] = b0 / (double)NCH;
-      else S[1][k] = b1 / (double)NCH;
+      solve(G, bv, K);
+      for (int i = 0; i < K; i++) S[idx[i]][k] = bv[i];
     }
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < MAXB; b++) {
       if (!(mask >> b & 1)) continue;
       std::vector<cplx> &s = S[b];
       for (int k = 1; k < NB - 1; k++) s[F - k] = std::conj(s[k]);
@@ -1006,10 +1032,10 @@ struct MultiSource {
 
   std::string beams_json() const {
     std::string j = "[";
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < (fixed() ? (int)fixedDirs.size() : 2); b++) {
       if (b) j += ",";
       j += "{\"on\":" + std::string(beam[b].on ? "true" : "false") + ",\"azimuth\":" + num(beam[b].az, 1) + ",\"elevation\":" + num(beam[b].el, 1) +
-           ",\"votes\":" + num(beam[b].votes, 0) + "}";
+           ",\"votes\":" + num(beam[b].votes, 0) + ",\"registered\":" + (fixed() ? "true" : "false") + "}";
     }
     return j + "]";
   }
@@ -1073,7 +1099,7 @@ struct SpotWorker {
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
   std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
-  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest; bool multi = false;
+  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed; bool multi = false;
 };
 
 static void process_selftest(const Args &a) {
@@ -1104,9 +1130,16 @@ static void process_multitest(const Args &a) {
   for (size_t n; (n = fread(buf, 4, 4096, f)) > 0;) audio.insert(audio.end(), buf, buf + n);
   fclose(f);
   size_t ns = audio.size() / NCH; Localizer L(a.array); MultiSource ms(L);
-  VoskSpotter mono, sep[2];
-  bool vk = !a.voskModel.empty() && mono.init(a.voskModel, a.words) && sep[0].init_shared(mono, a.words) && sep[1].init_shared(mono, a.words);
-  double corr = a.offset.value_or(0), agc[3] = {1e-4, 1e-4, 1e-4}, procS = 0; int nh = 0;
+  VoskSpotter mono, sep[MultiSource::MAXB];
+  bool vk = !a.voskModel.empty() && mono.init(a.voskModel, a.words);
+  for (auto &x : sep) vk = vk && x.init_shared(mono, a.words);
+  if (!a.fixed.empty()) {        // --fixed "az,el;az,el": registered directions instead of the blind search
+    std::vector<std::array<double, 2>> d; std::stringstream ss(a.fixed); std::string item;
+    while (std::getline(ss, item, ';')) { double az, el; if (sscanf(item.c_str(), "%lf,%lf", &az, &el) == 2) d.push_back({az, el}); }
+    ms.set_fixed(d);
+  }
+  double corr = a.offset.value_or(0), agc[MultiSource::MAXB + 1], procS = 0; int nh = 0;
+  for (auto &g : agc) g = 1e-4;
   auto norm = [&](std::vector<float> &x, double &pk) {
     double m = 0; for (float v : x) m = std::max(m, (double)std::fabs(v));
     pk = std::max(m, pk * pow(.5, x.size() / (3.0 * RATE))); double g = std::min(.5 / std::max(pk, 1e-6), a.kwsGainMax);
@@ -1117,12 +1150,13 @@ static void process_multitest(const Args &a) {
     ms.feed(&audio[s0 * NCH], HOP, corr, t);
     procS += now_s() - c0;
     if (nh % 8 == 0) printf("t=%5.2f beams=%s\n", t, ms.beams_json().c_str());
-    if (!vk) { ms.out[0].clear(); ms.out[1].clear(); continue; }
+    if (!vk) { for (auto &o : ms.out) o.clear(); continue; }
     std::vector<float> m(HOP);
     for (int i = 0; i < HOP; i++) { double v = 0; for (int c = 0; c < 4; c++) v += audio[(s0 + i) * NCH + c]; m[i] = (float)(v / (4 * FULL_SCALE)); }
-    norm(m, agc[2]);
+    norm(m, agc[MultiSource::MAXB]);
     for (auto &k : mono.feed(m)) printf("t=%5.2f mono heard %s\n", t, k.c_str());
-    for (int b = 0; b < 2; b++) {
+    for (int b = 0; b < MultiSource::MAXB; b++) {
+      if (ms.out[b].empty()) continue;
       norm(ms.out[b], agc[b]);
       for (auto &k : sep[b].feed(ms.out[b])) printf("t=%5.2f beam%d heard %s at az %.0f el %.0f\n", t, b, k.c_str(), ms.beam[b].az, ms.beam[b].el);
       ms.out[b].clear();
@@ -1130,8 +1164,8 @@ static void process_multitest(const Args &a) {
   }
   printf("separation %.2f ms per %d-sample hop\n", procS * 1000 / std::max(nh, 1), HOP);
   if (vk) {
-    mono.finish(); sep[0].finish(); sep[1].finish();
-    printf("MONO : %s\nBEAM0: %s\nBEAM1: %s\n", mono.transcript.c_str(), sep[0].transcript.c_str(), sep[1].transcript.c_str());
+    mono.finish(); printf("MONO : %s\n", mono.transcript.c_str());
+    for (int b = 0; b < MultiSource::MAXB; b++) { sep[b].finish(); if (!sep[b].transcript.empty()) printf("BEAM%d: %s\n", b, sep[b].transcript.c_str()); }
   }
 }
 
@@ -1147,7 +1181,7 @@ int main(int argc, char **argv) {
     else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
     else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
-    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v();
+    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v(); else if (k == "--fixed") a.fixed = v();
     else { fprintf(stderr, "unknown argument %s\n", k.c_str()); return 2; }
   }
   if (HOP < 256 || HOP > WINDOW || WINDOW % HOP) { fprintf(stderr, "--hop must divide 4096 and be >= 256\n"); return 2; }
@@ -1161,8 +1195,8 @@ int main(int argc, char **argv) {
   if (a.engine == "vosk" && !a.voskModel.empty()) { kwsOk = vosk.init(a.voskModel, a.words); kwsWhat = kwsOk ? "Vosk partial results" : vosk.error; }
   else if (!a.kws.empty()) { kwsOk = kws.init(a.kws, a.keywords); kwsWhat = kwsOk ? "sherpa-onnx spotter" : kws.error; }
   else kwsWhat = "off";
-  MultiSource ms(L); SpotWorker sep[2]; bool sepOk = false;
-  if (kwsOk && a.engine == "vosk") sepOk = sep[0].sp.init_shared(vosk, a.words) && sep[1].sp.init_shared(vosk, a.words);
+  MultiSource ms(L); SpotWorker sep[MultiSource::MAXB]; bool sepOk = false;
+  if (kwsOk && a.engine == "vosk") { sepOk = true; for (auto &wk : sep) sepOk = sepOk && wk.sp.init_shared(vosk, a.words); }
   logmsg("native pipeline: hop %d samples (%.0f ms), keyword: %s", HOP, HOP * 1000.0 / RATE, kwsWhat.c_str());
 
   emit("{\"t\":\"status\",\"status\":\"checking the ESP32 and both boards\"}");
@@ -1173,13 +1207,14 @@ int main(int argc, char **argv) {
   SpiReader rdr;
   if (!rdr.open_dev(a.spidev.c_str(), a.chip.c_str(), a.line, a.speed, err)) { emit("{\"t\":\"fatal\",\"error\":\"" + esc(err) + "\"}"); close(sfd); return 1; }
   rdr.start();
-  if (sepOk) for (int b = 0; b < 2; b++) { sep[b].beam = b; sep[b].start(); }   // after the early-exit paths
+  if (sepOk) for (int b = 0; b < MultiSource::MAXB; b++) { sep[b].beam = b; sep[b].start(); }   // after the early-exit paths
   if (kwsOk && a.engine == "vosk") { monoW.mono = true; monoW.start(); }
   { std::string m = "\nSPIAUDIO 16\n"; if (write(sfd, m.data(), m.size()) < 0) {} }
   emit("{\"t\":\"status\",\"status\":\"receiving SPI audio (native)\"}");
 
   // stdin commands
   std::atomic<bool> quit{false}; std::mutex cmdm; std::optional<double> offset = a.offset; bool denoise = a.denoise, multi = a.multi; double calibrateUntil = 0;
+  std::vector<std::array<double, 2>> fixedReq; int fixedVer = 0, fixedApplied = 0;    // "fixed az,el;az,el" | "fixed none"
   std::thread stdin_th([&] {
     std::string ln; char c;
     while (!quit && read(0, &c, 1) == 1) {
@@ -1190,6 +1225,11 @@ int main(int argc, char **argv) {
       else if (ln.rfind("denoise ", 0) == 0) denoise = ln.substr(8) == "1";
       else if (ln.rfind("multi ", 0) == 0) multi = ln.substr(6) == "1";
       else if (ln == "calibrate") calibrateUntil = now_s() + 5;          // the engine collects the votes
+      else if (ln.rfind("fixed ", 0) == 0) {
+        fixedReq.clear(); std::stringstream ss(ln.substr(6)); std::string item;
+        while (std::getline(ss, item, ';')) { double az, el; if (sscanf(item.c_str(), "%lf,%lf", &az, &el) == 2) fixedReq.push_back({az, el}); }
+        fixedVer++;
+      }
       ln.clear();
     }
     quit = true;
@@ -1230,7 +1270,11 @@ int main(int argc, char **argv) {
           // ---------------------------------------------------------- one window (app.Engine.on_window, solo)
           double t0 = now_s();
           std::optional<double> off; bool dn, mu; double calUntil;
-          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; mu = multi; calUntil = calibrateUntil; }
+          { std::lock_guard<std::mutex> g(cmdm); off = offset; dn = denoise; mu = multi; calUntil = calibrateUntil;
+            if (fixedVer != fixedApplied) {
+              fixedApplied = fixedVer; ms.set_fixed(fixedReq);
+              logmsg("separation: %s", fixedReq.empty() ? "blind search (2 talkers)" : (std::to_string(fixedReq.size()) + " registered directions").c_str());
+            } }
           bool calibrating = now_s() < calUntil;      // like app.py: no denoise, no noise learning while sampling
           // two-talker mode needs the cross-board calibration (steering vectors span both boards) and Vosk
           bool useMulti = mu && sepOk && off.has_value();
@@ -1279,7 +1323,7 @@ int main(int argc, char **argv) {
               ms.feed(&w.audio[(size_t)(from - w.origin) * NCH], (size_t)(end - from), *off - w.phase, tw);
               fedUntil = end;
               std::string beams = ms.beams_json();
-              for (int b = 0; b < 2; b++) {
+              for (int b = 0; b < MultiSource::MAXB; b++) {
                 std::vector<float> &x = ms.out[b]; double pk = 0, ss = 0;
                 if (x.empty()) continue;
                 for (float v : x) { pk = std::max(pk, (double)std::fabs(v)); ss += (double)v * v; }

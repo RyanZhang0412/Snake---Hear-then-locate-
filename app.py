@@ -29,6 +29,8 @@ BOND_WORD, BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = "snake", 1.0, 35., .25
 LEAK_WINDOW_S, LEAK_RATIO = .6, .35
 # Duel: the same keyword again within 0.6 s is the same player (or their voice leaking into the other output)
 DUEL_COOLDOWN_S = .6
+# Bond registration: up to 4 players each say the word alone once; separation then aims at those directions only
+BOND_MAX_PLAYERS, BOND_REGISTER_S = 4, 8.
 
 
 def _unit_cw(azimuth, elevation):
@@ -125,6 +127,8 @@ class Engine:
         self.native_latency = {}
         self.duel_last = {}
         self.bond_words = []
+        self.bond_reg = {}            # slot -> {"azimuth", "elevation"}: registered Bond players
+        self.bond_arm = None          # (slot, deadline) while a player is registering
         threading.Thread(target=self._stop_capture_on_shutdown, name="capture-shutdown", daemon=True).start()
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
@@ -182,9 +186,12 @@ class Engine:
         """Two-talker separation in xvf_core: Duel and spoken Bond, where two players can speak at once."""
         native = self.native
         if native is not None:
-            on = (self.state.get("acoustic_mode") in ("competitive", "cooperative")
-                  and self.state.get("multi_source", True))
+            mode = self.state.get("acoustic_mode")
+            on = mode in ("competitive", "cooperative") and self.state.get("multi_source", True)
             native.command(f"multi {1 if on else 0}")
+            # registered Bond players: aim at their directions instead of searching (not while someone registers)
+            dirs = [self.bond_reg[k] for k in sorted(self.bond_reg)] if mode == "cooperative" and self.bond_arm is None else []
+            native.command("fixed " + (";".join(f"{d['azimuth']:.1f},{d['elevation']:.1f}" for d in dirs) or "none"))
 
     def ws_status(self):
         snap = self.snapshot()
@@ -230,6 +237,21 @@ class Engine:
         if cmd == "calibrate":
             started = self.start_reference()
             return {**self.ws_status(), "started": started, "_broadcast": True}
+        if cmd == "bond_register":
+            slot = int(request.get("slot", 0))
+            if not 0 <= slot < BOND_MAX_PLAYERS:
+                raise ValueError("slot must be 0..3")
+            if self.native is None:
+                raise ValueError("registering by voice needs the C++ pipeline")
+            with self.lock:
+                self.bond_arm = (slot, time.monotonic() + BOND_REGISTER_S)
+            self._sync_native_multi()       # blind search while registering: the new player has no beam yet
+            return {**self.ws_status(), "_broadcast": True}
+        if cmd == "bond_clear":
+            with self.lock:
+                self.bond_reg, self.bond_arm = {}, None
+            self._sync_native_multi()
+            return {**self.ws_status(), "_broadcast": True}
         if cmd == "calibrate_undo":
             undone = self.undo_calibration()
             return {**self.ws_status(), "undone": undone, "_broadcast": True}
@@ -261,7 +283,8 @@ class Engine:
         tagged = {"pipeline": self.state.get("pipeline", "python"), "latency": latency,
                   "calibration": self.state.get("calibration"), "calibration_votes": len(self.votes),
                   "offset_samples": self.state.get("offset_samples"),
-                  "undo_offset": None if self.undo_offset is None else round(self.undo_offset, 3)}
+                  "undo_offset": None if self.undo_offset is None else round(self.undo_offset, 3),
+                  "bond": self._bond_state()}
         if extra:
             tagged.update(extra)
         frame = build_acoustic_frame(
@@ -676,6 +699,10 @@ class Engine:
                 self.last_audio = received
                 self.native_latency = latency
             beams = message.get("beams")
+            if self.bond_arm is not None and received > self.bond_arm[1]:
+                with self.lock:
+                    self.bond_arm = None      # nobody spoke in time: back to the registered directions
+                self._sync_native_multi()
             self._publish_acoustic(extra={"beams": beams} if beams else None)
         elif kind == "vote":
             with self.lock:
@@ -753,6 +780,9 @@ class Engine:
             return
         now = time.monotonic()
         az, el = float(direction["azimuth"]), float(direction.get("elevation") or 0.)
+        if self.bond_arm is not None:
+            self._bond_register_word(az, el, now)
+            return
         weight = max(float(message.get("rms") or 0.), 1e-6)
         with self.lock:
             words = [w for w in self.bond_words if now - w["t"] < BOND_WINDOW_S
@@ -779,6 +809,33 @@ class Engine:
         self._publish_acoustic(direction=resultant, candidates=[], event="coop_word", telemetry_only=False,
                                extra={"keyword": keyword, "contributors": contributors, "cancelled": cancelled,
                                       "event_source": "native"})
+
+    def _bond_register_word(self, az, el, now):
+        """The registering player said the word alone: keep its direction for their slot."""
+        with self.lock:
+            slot, deadline = self.bond_arm
+            clash = None
+            if now > deadline:
+                self.bond_arm = None
+            else:
+                clash = next((k for k, d in self.bond_reg.items()
+                              if k != slot and abs((d["azimuth"] - az + 180) % 360 - 180) < BOND_SAME_DEG), None)
+                if clash is None:
+                    self.bond_reg[slot] = {"azimuth": round(az, 1), "elevation": round(el, 1)}
+                    self.bond_arm = None
+        if now <= deadline:
+            error = None if clash is None else f"too close to P{clash + 1}: stand at least {BOND_SAME_DEG:.0f} deg apart"
+            self._publish_acoustic(direction=None, candidates=[], event="bond_register", telemetry_only=False,
+                                   extra={"slot": slot, "azimuth": round(az, 1), "elevation": round(el, 1),
+                                          "error": error})
+        self._sync_native_multi()
+
+    def _bond_state(self):
+        if self.state.get("acoustic_mode") != "cooperative":
+            return None
+        arm = self.bond_arm
+        return {"registered": {f"p{k + 1}": d for k, d in sorted(self.bond_reg.items())},
+                "registering": None if arm is None else f"p{arm[0] + 1}"}
 
     def _native_fallback(self):
         try:
