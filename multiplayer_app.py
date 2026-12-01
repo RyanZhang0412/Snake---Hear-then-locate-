@@ -140,6 +140,7 @@ class MultiplayerEngine(Engine):
         if resolved in ("cooperative", "competitive"):
             self.mp.set_mode(resolved)
             self.mp_ws_cursor = self.mp.cursor
+        self._sync_native_multi()
         return self.ws_status()
 
     def ws_status(self):
