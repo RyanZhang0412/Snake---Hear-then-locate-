@@ -128,32 +128,18 @@ class DirectionSphere {
         }
 
         if (this.clapDirections.length) {
-            const points = this.clapDirections.map(({ azimuth, elevation, color, number, ray }) => ({
-                position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number, ray,
+            const points = this.clapDirections.map(({ azimuth, elevation, color, number }) => ({
+                position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number,
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);
-            // a mark with ray: true (e.g. a combined direction) also gets a line from the array at the centre
-            for (const { position: [x, y, depth], color, ray } of points) {
-                if (!ray) continue;
-                ctx.setLineDash(depth < 0 ? [4, 5] : []);          // same rule as the main ray: dashed = behind
-                ctx.beginPath();
-                ctx.moveTo(cx, cy);
-                ctx.lineTo(x, y);
-                ctx.strokeStyle = color;
-                ctx.lineWidth = 3;
-                ctx.stroke();
-                ctx.setLineDash([]);
-            }
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.font = "bold 12px system-ui, sans-serif";
             for (const { position: [x, y, depth], color, number } of points) {
-                // marks on the far side of the sphere are smaller and faded, so a front and a back mark that
-                // project to nearly the same spot don't read as two sounds side by side
                 ctx.beginPath();
-                ctx.arc(x, y, depth < 0 ? 7 : 10, 0, 2 * Math.PI);
+                ctx.arc(x, y, 10, 0, 2 * Math.PI);
                 ctx.fillStyle = color;
-                ctx.globalAlpha = depth < 0 ? .35 : 1;
+                ctx.globalAlpha = depth < 0 ? .8 : 1;
                 ctx.fill();
                 ctx.globalAlpha = 1;
                 ctx.strokeStyle = "#fff";
@@ -172,15 +158,14 @@ class DirectionSphere {
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(x, y);
-        // dashed = behind the sphere from this view; a hollow dot = no elevation (uncalibrated, azimuth only)
-        ctx.setLineDash(depth < 0 ? [4, 5] : []);
+        ctx.setLineDash(depth < 0 || elevation === null ? [4, 5] : []);
         ctx.strokeStyle = "#222";
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.beginPath();
         ctx.arc(x, y, 4, 0, 2 * Math.PI);
-        ctx.fillStyle = elevation === null ? "#fff" : depth >= 0 ? "#222" : "#888";
+        ctx.fillStyle = elevation !== null && depth >= 0 ? "#222" : "#fff";
         ctx.fill();
         ctx.stroke();
     }
