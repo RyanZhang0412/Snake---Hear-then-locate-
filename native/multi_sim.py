@@ -53,13 +53,19 @@ def main():
     p.add_argument("--offset", type=float, default=0.)
     p.add_argument("--reflection", type=float, default=.4, help="gain of one wall reflection per talker")
     p.add_argument("--noise-db", type=float, default=-30.)
+    p.add_argument("--extra", action="append", default=[], metavar="WAV:AZ,EL:START",
+                   help="another talker, e.g. c.wav:300,0:1.0 (repeatable)")
     p.add_argument("-o", "--out", default="/tmp/mix.raw")
     a = p.parse_args()
     positions = Localizer(Path(__file__).resolve().parents[1] / "array.json").positions
     n = int(a.seconds * RATE)
     rng = np.random.default_rng(0)
     mix = np.zeros((n, 8))
-    for path, spec, start, gain in ((a.wav_a, a.dir_a, 0., 0.), (a.wav_b, a.dir_b, a.start_b, a.gain_b_db)):
+    talkers = [(a.wav_a, a.dir_a, 0., 0.), (a.wav_b, a.dir_b, a.start_b, a.gain_b_db)]
+    for item in a.extra:
+        path, spec, start = item.split(":")
+        talkers.append((path, spec, float(start), 0.))
+    for path, spec, start, gain in talkers:
         az, el = map(float, spec.split(","))
         x = read_wav(path)
         x = x / np.sqrt(np.mean(x ** 2)) * 10 ** (gain / 20)
@@ -71,7 +77,7 @@ def main():
     mix += 10 ** (a.noise_db / 20) * rng.standard_normal(mix.shape)
     mix *= .05 / np.max(np.abs(mix))
     (mix * 2 ** 31).astype("<i4").tofile(a.out)
-    print(f"wrote {a.out}: {n / RATE:.1f} s, a at {a.dir_a}, b at {a.dir_b} (+{a.start_b}s, {a.gain_b_db:+.0f} dB)")
+    print(f"wrote {a.out}: {n / RATE:.1f} s, talkers at " + ", ".join(t[1] for t in talkers))
 
 
 if __name__ == "__main__":

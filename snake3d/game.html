@@ -68,6 +68,7 @@
                            background: #e4d3ad; color: #2a1d17; cursor: pointer; }
   #audpanel .pipe button.on { background: #2a1d17; color: #f3e8cc; }
   #audpanel .pipe button:disabled { opacity: .4; cursor: default; }
+  #audpanel #abondrow button { padding: 2px 7px; margin-left: 3px; }
   #audpanel .calrow { align-items: center; margin-top: 4px; }
   #audpanel #acalst { flex: 1; margin-left: 8px; text-align: right; }
   #audpanel #acalst.busy { color: #b8862b; font-weight: 700; } #audpanel #acalst.ok { color: #2f8a4c; } #audpanel #acalst.bad { color: #a8322a; }
@@ -139,6 +140,8 @@
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
   <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button></span></div>
   <div class="arow small"><span id="alat">latency: —</span></div>
+  <div class="arow small pipe hidden" id="abondrow"><span title="Each player says the word alone once; the separation then listens only in those directions (up to 4 players)">Register</span><span><button data-slot="0">P1</button><button data-slot="1">P2</button><button data-slot="2">P3</button><button data-slot="3">P4</button><button id="abondclr">Clear</button></span></div>
+  <div class="arow small hidden" id="abondst"></div>
   <div class="arow small"><label title="C++ pipeline, Duel only: find up to two talkers and give each its own keyword recognizer"><input type="checkbox" id="asep" checked> separate two talkers (Duel)</label><span id="abeams"></span></div>
 </div></div>
 </div>
@@ -546,6 +549,28 @@ $("acalbtn").onclick = () => {
 $("acalundo").onclick = () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "calibrate_undo" })); audCalAsked = -Infinity; };
 $("asep").onchange = () => { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: "set_multi_source", enabled: $("asep").checked })); };
 let audBeams = { list: [], t: 0 };
+// Bond registration: each player says the word alone once, then separation aims at the registered directions
+let bondReg = {}, bondNote = null;
+document.querySelectorAll("#abondrow button[data-slot]").forEach(btn => btn.onclick = () => {
+  if (!ws || ws.readyState !== 1) return;
+  bondNote = null; ws.send(JSON.stringify({ type: "bond_register", slot: +btn.dataset.slot }));
+});
+$("abondclr").onclick = () => { if (ws && ws.readyState === 1) { bondNote = null; ws.send(JSON.stringify({ type: "bond_clear" })); } };
+function bondPanel(msg) {
+  const on = cfg.players === 2 && cfg.mp === "coop" && cfg.input === "audio";
+  $("abondrow").classList.toggle("hidden", !on); $("abondst").classList.toggle("hidden", !on);
+  if (!on) return;
+  if (msg.event === "bond_register") bondNote = msg.error ? `P${msg.slot + 1}: ${msg.error}` : null;
+  const b = msg.bond; if (!b) return;
+  bondReg = b.registered || {};
+  document.querySelectorAll("#abondrow button[data-slot]").forEach(btn => {
+    const id = "p" + (+btn.dataset.slot + 1);
+    btn.classList.toggle("on", !!bondReg[id]); btn.disabled = !!b.registering && b.registering !== id;
+  });
+  const list = Object.entries(bondReg).map(([id, d]) => `${id.toUpperCase()} ${fmtAz(d.azimuth)}`).join(" · ");
+  $("abondst").textContent = b.registering ? `${b.registering.toUpperCase()}: say "${BOND_WORD}" alone now, everyone else quiet`
+    : bondNote || (list ? `${list}: listening only there` : `nobody registered: free search, 2 voices at a time`);
+}
 function audPanelUpdate(msg) {
   const now = performance.now();
   if (msg.type === "status") {
@@ -558,14 +583,15 @@ function audPanelUpdate(msg) {
     if (typeof msg.multi_source === "boolean") $("asep").checked = msg.multi_source;
     return;
   }
-  if (msg.type === "error") { $("alat").textContent = `error: ${msg.error}`; return; }
+  if (msg.type === "error") { $("alat").textContent = `error: ${msg.error}`; if ($("abondst")) $("abondst").textContent = msg.error; return; }
+  try { bondPanel(msg); } catch (err) { console.warn("bond", err); }
   if (msg.pipeline) { audPipeline(msg.pipeline); audLatency(msg); }
   if (msg.calibration) audCalibration(msg.calibration, msg.calibration_votes, msg.offset_samples, msg.undo_offset);
   const az = Number.isFinite(msg.azimuth_cw_deg) ? msg.azimuth_cw_deg : null;
   const el = Number.isFinite(msg.elevation_deg) ? msg.elevation_deg : null;
   // The sphere shows where the last keyword (or registered clap) came from and keeps it until the next one.
   // Continuous tracking of any sound is only listed as "live sound" underneath.
-  if (msg.event) {
+  if (msg.event && msg.event !== "bond_register") {
     audKey = { az, el, t: now };
     if (msg.event === "speech") $("akw").textContent = `heard "Snake" at ${fmtAz(az)}`;
   } else $("alive").textContent = `live sound: ${az === null ? "—" : `${fmtAz(az)} ${fmtEl(el)}`}  (${msg.source || "—"})`;
@@ -589,7 +615,8 @@ function audPanelUpdate(msg) {
   if (now - audBeams.t > 1500) audBeams.list = [];
   $("abeams").textContent = audBeams.list.length ? `talkers: ${audBeams.list.map(b => fmtAz(b.azimuth)).join(" · ")}` : "";
   const marks = (audMark && now < audMark.until ? audMark.list : []).concat(
-    audBeams.list.map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })));
+    audBeams.list.filter(b => !b.registered).map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })),
+    Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })));
   audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
   if (msg.event || now - audKey.t < 2500) audSource(msg.event === "coop_clap" ? "CLAP" : msg.event === "coop_word" ? "BOND" : "KEYWORD", "tracking");
