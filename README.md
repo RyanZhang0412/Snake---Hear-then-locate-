@@ -330,7 +330,7 @@ python app.py --multiplayer          # 打开 /multiplayer，界面标 DEMO · S
 | 现象 | 原因和处理 |
 | --- | --- |
 | ping 不通 Jetson | 笔记本网卡不是 192.168.137.x，看第 6 节；或者 VPN 在拦 |
-| 两块板都不出读数，`windows` 不涨、gaps 一直增加，或者提示"麦克风路由设置失败" | ESP32 卡住了。打开一次它的串口就会复位，然后重启服务。也可以拔插 ESP32 的 USB |
+| 两块板都不出读数，`windows` 不涨、gaps 一直增加，或者提示"麦克风路由设置失败" | ESP32 卡住了。**一键重启麦克风**：游戏面板的 **↻ Mic** 按钮，或在 Jetson 上运行 `bash scripts/restart_mic.sh`，也可以发 WebSocket 命令 `{"type":"restart_mic"}` 或 `POST /api/restart_mic`（请求头带 `X-Array-UI: local`）。它会停止采集、复位 ESP32、重新初始化两块板，再用原来的链路继续跑，设置都保留。还不行就拔插 ESP32 的 USB |
 | 方向左右或前后反了 | 面板上的 "USB-C faces players" 和实际摆放不一致 |
 | 仰角明显不对 | 重新做垂直角校准，见第 7 节第 4 步；还要确认 `array.json` 和支架尺寸一致 |
 | 延迟显示几百 ms 以上 | 确认用的是 C++。如果 C++ 也高，看 `journalctl` 里有没有报错 |

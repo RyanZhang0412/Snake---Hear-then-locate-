@@ -153,7 +153,7 @@
   <div class="arow small"><span id="alive">live sound: —</span></div>
   <div class="ameter"><div id="alev"></div><div id="anoise"></div></div>
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
-  <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button></span></div>
+  <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button><button id="pp-restart" title="Restart the microphones: reset the ESP32 and both boards, keep the pipeline and all settings (takes a few seconds)">↻ Mic</button></span></div>
   <div class="arow small"><span id="alat">latency: —</span></div>
   <div class="arow small pipe hidden" id="abondrow"><span title="Each player says the word alone once; the separation then listens only in those directions (up to 4 players)">Register</span><span><button data-slot="0">P1</button><button data-slot="1">P2</button><button data-slot="2">P3</button><button data-slot="3">P4</button><button id="abondclr">Clear</button></span></div>
   <div class="arow small hidden" id="abondst"></div>
@@ -532,7 +532,7 @@ function audPipeline(name, available, status) {
   }
   $("pp-python").classList.toggle("on", name === "python"); $("pp-cpp").classList.toggle("on", name === "cpp");
   if (available === false) $("pp-cpp").disabled = true;
-  if (status && /switching|stopped/i.test(status)) $("alat").textContent = status;
+  if (status && /switching|stopped|restart/i.test(status)) $("alat").textContent = status;
 }
 function audLatency(msg) {
   const L = msg.latency; if (!L) return;
@@ -548,6 +548,11 @@ function setPipeline(name) {
 }
 $("pp-python").onclick = () => setPipeline("python");
 $("pp-cpp").onclick = () => setPipeline("cpp");
+$("pp-restart").onclick = () => {
+  if (!ws || ws.readyState !== 1) return;
+  $("alat").textContent = "restarting the microphones… (a few seconds)";
+  ws.send(JSON.stringify({ type: "restart_mic" }));
+};
 // Vertical calibration: the boards' relative delay is measured with the source at the middle plane between them
 // (vertically matched mics are equidistant there). Without it the elevation is unreliable.
 let audCalAsked = -Infinity;

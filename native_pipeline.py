@@ -69,6 +69,8 @@ class NativeRunner:
             try:
                 data, _ = self.sock.recvfrom(65536)
             except socket.timeout:
+                if self.closed.is_set():          # closed on purpose (switch / restart): not a crash, no fallback
+                    return
                 if self.process.poll() is not None:
                     self.on_message({"t": "exit", "code": self.process.returncode}, time.monotonic())
                     return
