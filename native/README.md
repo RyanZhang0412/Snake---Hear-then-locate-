@@ -99,13 +99,16 @@ usable window for 5 s. The engine keeps the same median/support rule as the Pyth
 and sends the new `offset` back. The game's sphere panel has the button. A fresh calibration can be undone for a
 minute (`{"type":"calibrate_undo"}`), because one done without a source at board height silently ruins elevation.
 
-## Spoken Bond (one snake, everyone steers by voice)
+## Spoken Bond (one snake, both players say the same word)
 
-The cooperative mode no longer needs claps or registration on the C++ pipeline. Two-talker separation is on, and
-every separated keyword ("snake" or any roster word) is a force towards its speaker. The weight is how loud the word
-was: the peak RMS of that separated output over the last 0.5 s before the AGC, sent as `rms` on the event. app.py
-sums the words of the last second. A talker within 35° who repeats a word replaces their own earlier force. It
-publishes `event: "coop_word"` with the resultant and the contributors with their shares. If the resultant is under
-25% of the total weight, the voices cancelled and the event has no direction, so the snake keeps its heading. The
-game switches to the C++ pipeline by itself when Bond starts with microphones. The clap version still runs on the
-Python pipeline.
+The cooperative mode needs no claps or registration on the C++ pipeline. Two-talker separation is on, and both
+players say **"snake"** at the same time. Each separated "snake" is a force towards its speaker. The weight is how
+loud the word was: the peak RMS of that separated output over the last 0.5 s before the AGC, sent as `rms` on the
+event. app.py sums the words of the last second. A talker within 35° who repeats the word replaces their own earlier
+force. It publishes `event: "coop_word"` with the resultant and the contributors with their shares. If the resultant
+is under 25% of the total weight, the voices cancelled and the event has no direction, so the snake keeps its heading.
+
+xvf_core doesn't de-duplicate words; the engine does, because only it knows the mode. In Duel the same keyword
+again within 0.6 s is the same player, or their voice leaking into the other output. In Bond the same word on the
+other output within 0.6 s at under 35% of the louder one's level is a leak, not a second player. The game switches
+to the C++ pipeline by itself when Bond starts with microphones. The clap version still runs on the Python pipeline.

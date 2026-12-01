@@ -1022,7 +1022,6 @@ struct SpotWorker {
                  double rms = 0; };                                          // separated output before the AGC
   std::deque<std::pair<double, double>> levels;                              // (time, rms) of this output's recent chunks
   VoskSpotter sp; int beam = 0; bool mono = false; std::atomic<double> usedUntil{-1e9}; std::thread th; std::mutex m; std::condition_variable cv; std::deque<Chunk> q; bool stop = false;
-  static inline std::mutex firedM; static inline std::map<std::string, double> lastFired;
   void push(Chunk &&c) {
     { std::lock_guard<std::mutex> g(m);
       q.push_back(std::move(c));
@@ -1057,13 +1056,8 @@ struct SpotWorker {
       levels.emplace_back(c.tw, c.rms);
       while (!levels.empty() && c.tw - levels.front().first > .5) levels.pop_front();
       for (auto &kw : sp.feed(c.pcm)) {
-        {
-          // a loud talker leaks into the other output: the same word twice within 0.6 s counts once
-          std::lock_guard<std::mutex> g(firedM);
-          auto it = lastFired.find(kw);
-          if (it != lastFired.end() && c.tw - it->second < .6) continue;
-          lastFired[kw] = c.tw;
-        }
+        // no de-duplication here: a loud talker leaking into the other output is sorted out by the engine, which knows
+        // the mode (Duel: same word = same player, cooldown; Bond: both players say the same word, compare loudness)
         double kwMs = (now_s() - c.arrival) * 1000, decMs = (now_s() - tk) * 1000;
         // the word's loudness (peak chunk RMS over the last 0.5 s): the force of this talker in the Bond vector sum
         double rms = 0; for (auto &l : levels) rms = std::max(rms, l.second);
