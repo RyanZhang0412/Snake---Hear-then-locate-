@@ -132,15 +132,18 @@ class DirectionSphere {
                 position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number, ray,
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);
-            // a mark with ray: true (the Bond combined direction) also gets a line from the array at the centre
-            for (const { position: [x, y], color, ray } of points) {
+            // ray: a line from the array at the centre to the mark (true = 3 px, or a width in px); dashed when the
+            // mark is behind the sphere, like the main direction line
+            for (const { position: [x, y, depth], color, ray } of points) {
                 if (!ray) continue;
                 ctx.beginPath();
                 ctx.moveTo(cx, cy);
                 ctx.lineTo(x, y);
+                ctx.setLineDash(depth < 0 ? [4, 5] : []);
                 ctx.strokeStyle = color;
-                ctx.lineWidth = 3;
+                ctx.lineWidth = ray === true ? 3 : ray;
                 ctx.stroke();
+                ctx.setLineDash([]);
             }
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
