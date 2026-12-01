@@ -29,6 +29,7 @@
            padding: 3px 12px 3px 4px; box-shadow: inset 0 0 0 1px rgba(227,185,88,.35); }
   .plate .gem { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--line); box-shadow: inset -3px -3px 0 rgba(0,0,0,.3), inset 2px 2px 0 rgba(255,255,255,.35); }
   .plate b { font-size: 19px; color: #fff; } .plate .sp { color: var(--muted); font-size: 13px; }
+  .plate .kw { font-size: 19px; font-weight: 800; color: #fff; letter-spacing: .04em; }
   .plate.dead { filter: grayscale(1); opacity: .5; }
   #timeplate .glass { font-size: 20px; color: var(--gold); padding-left: 6px; } #timeplate.low b { color: #ff7a5c; }
   #objplate .gem { background: radial-gradient(circle at 35% 35%, #ffd76a, #c8820e); border-radius: 4px; transform: rotate(45deg); width: 16px; height: 16px; margin: 0 4px; }
@@ -316,6 +317,23 @@ const cfg = { players: Q.get("players") === "2" ? 2 : 1, mp: Q.get("mp") === "co
               input: ["camera", "audio", "keyboard"].includes(Q.get("input")) ? Q.get("input") : "camera" };
 const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72, 0.22] };
 const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
+// With microphones the keyword picks the snake, so the snakes are named after what to say (multiplayer_config.json)
+const KEYWORDS = { p1: "snake", p2: "rocket" };
+function keywordNames() {
+  const on = cfg.input === "audio" && !(cfg.players === 2 && cfg.mp === "coop");
+  NAMES.p1 = on ? `"${KEYWORDS.p1.toUpperCase()}"` : "Player 1";
+  NAMES.p2 = on ? `"${KEYWORDS.p2.toUpperCase()}"` : "Player 2";
+  return on;
+}
+async function loadKeywords() {
+  try {
+    const r = await fetch("/api/mp/state", { cache: "no-store" });
+    const players = (await r.json()).players || [];
+    for (const pl of players) if ((pl.id === "p1" || pl.id === "p2") && pl.keyword) KEYWORDS[pl.id] = pl.keyword;
+    if (cfg.players === 1) KEYWORDS.p1 = "snake";      // solo always listens for "snake"
+    if (ids.length && keywordNames()) buildHud();
+  } catch {}
+}
 const css = c => `rgb(${c.map(x => Math.round(x * 255)).join(",")})`;
 let level, world, ids = [], ptsVao, nPts, eatTime = new Float32Array(64).fill(-1), ctr = new Float32Array(64 * 3);
 const GOAL_TIME = +(Q.get("time") || 180), PELLET_TIME = 3;
@@ -374,6 +392,7 @@ function restart() {
   goal = cfg.players === 1 ? { limit: GOAL_TIME, left: GOAL_TIME, used: 0, timeout: false, best: +localStorage.getItem(bestKey()) || null, saved: false } : null;
   $("timeplate").classList.toggle("hidden", !goal);
   buildHud();
+  if (cfg.input === "audio") loadKeywords();
 }
 window.game = { get world() { return world; }, cfg, drive: (...a) => drive(...a) };   // for debugging / automated tests
 
@@ -665,7 +684,7 @@ function settingsUI() {
     <div class="mono" id="camstat">starting camera...</div>`;
   else if (cfg.input === "audio") box.innerHTML = `<div class="h">${mode}</div><br>
     <input type="text" id="wsurl" value="${Q.get("audio") || `ws://${location.hostname || "localhost"}:8765`}"> <button id="wsgo">connect</button><br>
-    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : 'Say your keyword (P1 "Snake", P2 "Rocket") from where you want to go.'}<br>
+    ${cfg.players === 1 ? 'Say <b>"Snake"</b> from where you want the snake to go.' : cfg.mp === "coop" ? "Register each player's clap on the Jetson page, then clap together." : `Say <b>"${KEYWORDS.p1}"</b> or <b>"${KEYWORDS.p2}"</b> (shown above each score) from where you want your snake to go.`}<br>
     speed <input type="range" id="aspeed" min="0.2" max="1.6" step="0.1" value="0.7"> <span id="vaspeed">0.7</span> m/s<br>
     <label><input type="checkbox" id="anysound"> follow any sound (debug)</label><br>
     <label><input type="checkbox" id="usbfacing" ${Q.get("usb") === "screen" ? "" : "checked"}> array USB-C side faces the players</label>
@@ -710,8 +729,10 @@ addEventListener("keyup", e => { keysDown.delete(e.code); });
 
 // ---------------- HUD ----------------
 function buildHud() {
+  const say = keywordNames();
   $("players").innerHTML = ids.map(id => `<div class="plate" id="hud-${id}"><span class="gem" data-color="${css(COLORS[id])}"></span>` +
-    `${NAMES[id]} <b id="sc-${id}">0</b><span class="sp" id="sp-${id}"></span></div>`).join("");
+    (say && id !== "team" ? `say <span class="kw">${NAMES[id]}</span>` : NAMES[id]) +
+    ` <b id="sc-${id}">${world?.snakes.get(id)?.score ?? 0}</b><span class="sp" id="sp-${id}"></span></div>`).join("");
   // inline style attributes are blocked by the server's CSP; setting the property from script is allowed
   document.querySelectorAll("#players .gem").forEach(g => { g.style.background = g.dataset.color; });
 }
