@@ -137,7 +137,7 @@
 <div id="audpanel"><div class="parch">
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
   <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate, double-click to reset"></canvas>
-  <div class="arow small alegend">● last steering direction · ○ no elevation (not calibrated) · dashed: behind the sphere · 1 2: voices · Σ: combined (Bond)</div>
+  <div class="arow small alegend">grey: candidate direction · green: confirmed (number = player) · Bond: 1 2 voices, Σ combined · faded / dashed: behind the sphere</div>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
   <div class="arow small pipe calrow"><button id="acalbtn" title="Hold a sound source level with the gap between the two boards, then make a steady sound (talk, hum, music) for about 5 seconds">Calibrate vertical angle</button><button id="acalundo" class="hidden" title="Put back the previous calibration">Undo</button><span id="acalst">—</span></div>
   <div class="arow small"><span id="alive">live sound: —</span></div>
@@ -326,7 +326,7 @@ const cfg = { players: Q.get("players") === "2" ? 2 : 1, mp: Q.get("mp") === "co
 const COLORS = { p1: [0.2, 0.78, 0.45], p2: [0.35, 0.62, 1.0], team: [0.98, 0.72, 0.22] };
 const NAMES = { p1: "Player 1", p2: "Player 2", team: "Team" };
 // With microphones the keyword picks the snake, so the snakes are named after what to say (multiplayer_config.json)
-const KEYWORDS = { p1: "snake", p2: "rocket" }, BOND_WORD = "snake", BOND_GREEN = "#2f8a4c";
+const KEYWORDS = { p1: "snake", p2: "rocket" }, BOND_WORD = "snake", BOND_GREEN = "#2f8a4c", CAND_GREY = "#a99a88";
 function keywordNames() {
   const on = cfg.input === "audio";
   NAMES.p1 = on ? `"${KEYWORDS.p1.toUpperCase()}"` : "Player 1";
@@ -503,7 +503,14 @@ function audPanel(on) {
 function audSource(text, cls) { $("asrc").textContent = text; $("asrc").className = "asrc " + (cls || ""); }
 const fmtAz = a => a === null ? "—" : `${Math.round(a) % 360}°`;
 const fmtEl = e => e === null ? "—" : `${e > 0 ? "+" : e < 0 ? "−" : ""}${Math.abs(Math.round(e))}°`;
-let audKwMs = null, audFlash = null;
+let audKwMs = null, audFlash = null, audCands = { list: [], t: 0 }, audLive = null;
+// two directions closer than this are the same sound: the grey candidate "turns green" instead of a second circle
+const SAME_SOUND = Math.cos(20 * Math.PI / 180);
+function sameSound(a, b) {
+  const v = d => { const az = d.azimuth * Math.PI / 180, el = (d.elevation ?? 0) * Math.PI / 180;
+                   return [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)]; };
+  const p = v(a), q = v(b); return p[0] * q[0] + p[1] * q[1] + p[2] * q[2] >= SAME_SOUND;
+}
 const LIVE_STATUS = { tracking: ["TRACKING", "tracking"], active: ["UNCERTAIN", "uncertain"], uncertain: ["UNCERTAIN", "uncertain"],
                       quiet: ["QUIET", ""], learning: ["LEARNING", ""] };
 let bondSwitched = false;
@@ -620,20 +627,45 @@ function audPanelUpdate(msg) {
     const who = (msg.contributors || []).map(c => `"${c.keyword}" ${fmtAz(c.azimuth)} ${Math.round(c.share * 100)}%`).join(" + ");
     $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going` : `${who} → ${fmtAz(az)}`;
   }
+  if (!msg.event) {
+    // live data: the localizer's candidate peaks, and the direction the tracker is sure about
+    audCands = { list: (msg.candidates || []).filter(c => Number.isFinite(c.azimuth_cw_deg)).slice(0, 3)
+                   .map(c => ({ azimuth: c.azimuth_cw_deg, elevation: c.elevation_deg ?? 0 })), t: now };
+    audLive = msg.source === "tracking" && az !== null ? { azimuth: az, elevation: el ?? 0, t: now } : null;
+  }
+  if (steered && (msg.event === "speech" || msg.event === "keyword")) {
+    // a keyword confirms a direction: green, with the player's number in Duel
+    audMark = { until: now + 2500, list: [{ azimuth: az, elevation: el ?? 0, number: msg.event === "keyword" ? String(msg.player || 1) : "",
+                color: BOND_GREEN }] };
+  }
   if (msg.event === "keyword" || msg.event === "coop_clap") {
     const pl = msg.player || 1;
-    audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: msg.event === "keyword" ? pl : "•",
-                color: msg.event === "keyword" ? css(COLORS["p" + pl] || COLORS.p1) : css(COLORS.team) }] };
+    if (msg.event === "coop_clap") audMark = { until: now + 2500, list: [{ azimuth: az ?? 0, elevation: el ?? 0, number: "•", color: css(COLORS.team) }] };
     $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `clap → ${fmtAz(az)}`;
   }
   // two-talker beams (C++ Duel): faint marks where each separated voice comes from
   if (Array.isArray(msg.beams)) audBeams = { list: msg.beams.filter(b => b.on), t: now };
   if (now - audBeams.t > 1500) audBeams.list = [];
   $("abeams").textContent = audBeams.list.length ? `talkers: ${audBeams.list.map(b => fmtAz(b.azimuth)).join(" · ")}` : "";
-  const marks = (audMark && now < audMark.until ? audMark.list : []).concat(
-    audBeams.list.filter(b => !b.registered).map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "·", color: "#8c7b6b" })),
-    Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })));
-  audSphere?.setDirection({ azimuth: audKey.az, elevation: audKey.el }, marks);
+  // Sphere marks. Bond: each voice (1, 2), the green combined direction Σ and the registered players.
+  // Every other mode: grey = candidate directions; a direction we are sure about (the tracker is locked, or a
+  // keyword just came from there) is drawn green instead, never as an extra circle next to its grey twin.
+  const held = audMark && now < audMark.until ? audMark.list : [];
+  let marks;
+  if (cfg.players === 2 && cfg.mp === "coop") {
+    marks = held.concat(
+      audBeams.list.filter(b => !b.registered).map(b => ({ azimuth: b.azimuth, elevation: b.elevation, number: "", color: CAND_GREY })),
+      Object.entries(bondReg).map(([id, d]) => ({ azimuth: d.azimuth, elevation: d.elevation, number: id.slice(1), color: "#8c7b6b" })));
+  } else {
+    const greens = [...held];
+    if (audLive && now - audLive.t < 600 && !greens.some(g => sameSound(g, audLive)))
+      greens.push({ azimuth: audLive.azimuth, elevation: audLive.elevation, number: "", color: BOND_GREEN });
+    const pool = audBeams.list.length ? audBeams.list : now - audCands.t < 600 ? audCands.list : [];
+    const greys = pool.filter(c => !greens.some(g => sameSound(g, c)))
+                      .map(c => ({ azimuth: c.azimuth, elevation: c.elevation ?? 0, number: "", color: CAND_GREY }));
+    marks = greys.concat(greens);
+  }
+  audSphere?.setDirection({ azimuth: null, elevation: null }, marks);
   $("aaz").textContent = fmtAz(audKey.az); $("ael").textContent = fmtEl(audKey.el);
   // One status model: green = a direction we trust (live tracking, or an event with a direction, held 2.5 s);
   // amber = sound without a trusted direction, or Bond voices that cancelled; grey = quiet; red = offline.
