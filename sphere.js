@@ -133,14 +133,16 @@ class DirectionSphere {
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);
             // a mark with ray: true (e.g. a combined direction) also gets a line from the array at the centre
-            for (const { position: [x, y], color, ray } of points) {
+            for (const { position: [x, y, depth], color, ray } of points) {
                 if (!ray) continue;
+                ctx.setLineDash(depth < 0 ? [4, 5] : []);          // same rule as the main ray: dashed = behind
                 ctx.beginPath();
                 ctx.moveTo(cx, cy);
                 ctx.lineTo(x, y);
                 ctx.strokeStyle = color;
                 ctx.lineWidth = 3;
                 ctx.stroke();
+                ctx.setLineDash([]);
             }
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
@@ -168,14 +170,15 @@ class DirectionSphere {
         ctx.beginPath();
         ctx.moveTo(cx, cy);
         ctx.lineTo(x, y);
-        ctx.setLineDash(depth < 0 || elevation === null ? [4, 5] : []);
+        // dashed = behind the sphere from this view; a hollow dot = no elevation (uncalibrated, azimuth only)
+        ctx.setLineDash(depth < 0 ? [4, 5] : []);
         ctx.strokeStyle = "#222";
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.setLineDash([]);
         ctx.beginPath();
         ctx.arc(x, y, 4, 0, 2 * Math.PI);
-        ctx.fillStyle = elevation !== null && depth >= 0 ? "#222" : "#fff";
+        ctx.fillStyle = elevation === null ? "#fff" : depth >= 0 ? "#222" : "#888";
         ctx.fill();
         ctx.stroke();
     }
