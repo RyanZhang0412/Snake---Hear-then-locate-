@@ -642,11 +642,14 @@ function audPanelUpdate(msg) {
     // spoken Bond: each voice in its own colour, and the combined direction in the Bond snake's gold with a ray
     const list = (msg.contributors || []).map((c, i) => ({ azimuth: c.azimuth, elevation: c.elevation, number: String(i + 1),
                                                             color: VOICE_COLORS[i % VOICE_COLORS.length], ray: 2 }));
-    if (!msg.cancelled && az !== null) list.push({ azimuth: az, elevation: el ?? 0, number: "Σ", color: css(COLORS.team), ray: true });
+    // with a single voice the combined direction IS that voice: a Σ on top would hide its mark, so draw only the voice
+    if (!msg.cancelled && az !== null && list.length > 1) list.push({ azimuth: az, elevation: el ?? 0, number: "Σ", color: css(COLORS.team), ray: true });
+    if (list.length === 1) list[0].ray = 3;
     audBondMarks = list;
     if (msg.cancelled) audFlash = { label: "CANCELLED", cls: "uncertain", until: now + 2500 };
     const who = (msg.contributors || []).map(c => `"${c.keyword}" ${fmtAz(c.azimuth)} ${Math.round(c.share * 100)}%`).join(" + ");
-    $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going` : `${who} → ${fmtAz(az)}`;
+    $("akw").textContent = msg.cancelled ? `${who}: cancelled, keep going`
+      : (msg.contributors || []).length === 1 ? `one voice: ${who} → ${fmtAz(az)}` : `${who} → ${fmtAz(az)}`;
   }
   if (msg.event === "coop_clap" && az !== null) {
     audBondMarks = [{ azimuth: az, elevation: el ?? 0, number: "•", color: css(COLORS.team), ray: true }];
