@@ -132,18 +132,18 @@ class DirectionSphere {
                 position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number, ray,
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);
-            // ray: a line from the array at the centre to the mark (true = 3 px, or a width in px); dashed when the
-            // mark is behind the sphere, like the main direction line
+            // ray: a solid line from the array at the centre to the mark (true = 3 px, or a width in px). A mark on
+            // the far side of the sphere is drawn faded, line and dot alike, instead of dashed.
             for (const { position: [x, y, depth], color, ray } of points) {
                 if (!ray) continue;
                 ctx.beginPath();
                 ctx.moveTo(cx, cy);
                 ctx.lineTo(x, y);
-                ctx.setLineDash(depth < 0 ? [4, 5] : []);
+                ctx.globalAlpha = depth < 0 ? .45 : 1;
                 ctx.strokeStyle = color;
                 ctx.lineWidth = ray === true ? 3 : ray;
                 ctx.stroke();
-                ctx.setLineDash([]);
+                ctx.globalAlpha = 1;
             }
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
@@ -152,7 +152,7 @@ class DirectionSphere {
                 ctx.beginPath();
                 ctx.arc(x, y, 10, 0, 2 * Math.PI);
                 ctx.fillStyle = color;
-                ctx.globalAlpha = depth < 0 ? .8 : 1;
+                ctx.globalAlpha = depth < 0 ? .45 : 1;
                 ctx.fill();
                 ctx.globalAlpha = 1;
                 ctx.strokeStyle = "#fff";

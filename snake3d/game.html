@@ -147,7 +147,7 @@
 <div id="audpanel"><div class="parch">
   <div class="ah">Dual-array sound localization <span id="acal"></span></div>
   <canvas id="audsphere" tabindex="0" aria-label="Sound direction sphere; drag to rotate, double-click to reset"></canvas>
-  <div class="arow small alegend">grey: live sound (may jump) · green: confirmed by a keyword, the snake's heading (number = player) · Bond: voices 1 2, combined Σ</div>
+  <div class="arow small alegend">grey: live sound (may jump) · coloured: confirmed by a keyword, the snake's heading (Duel: the player's colour) · Bond: voices 1 2, combined Σ · faded: behind the sphere</div>
   <div class="arow"><span>Azimuth <b id="aaz">—</b></span><span>Elevation <b id="ael">—</b></span><span id="asrc" class="asrc">—</span></div>
   <div class="arow small pipe calrow"><button id="acalbtn" title="Hold a sound source level with the gap between the two boards, then make a steady sound (talk, hum, music) for about 5 seconds">Calibrate vertical angle</button><button id="acalundo" class="hidden" title="Put back the previous calibration">Undo</button><span id="acalst">—</span></div>
   <div class="arow small"><span id="alive">live sound: —</span></div>
@@ -635,7 +635,9 @@ function audPanelUpdate(msg) {
   }
   if (steered && (msg.event === "speech" || msg.event === "keyword")) {
     const pl = msg.event === "keyword" ? msg.player || 1 : 1;
-    audConfirmed["p" + pl] = { azimuth: az, elevation: el ?? 0, number: cfg.players === 2 ? String(pl) : "", color: CONFIRMED_GREEN, ray: 3 };
+    // Duel: each player's confirmed direction in that player's own colour (P1 green, P2 blue, as their snakes)
+    const color = cfg.players === 2 ? css(COLORS["p" + pl] || COLORS.p1) : CONFIRMED_GREEN;
+    audConfirmed["p" + pl] = { azimuth: az, elevation: el ?? 0, number: cfg.players === 2 ? String(pl) : "", color, ray: 3 };
     $("akw").textContent = msg.event === "keyword" ? `P${pl} said "${msg.keyword}" at ${fmtAz(az)}` : `heard "Snake" at ${fmtAz(az)}`;
   }
   if (msg.event === "coop_word") {
