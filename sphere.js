@@ -128,10 +128,20 @@ class DirectionSphere {
         }
 
         if (this.clapDirections.length) {
-            const points = this.clapDirections.map(({ azimuth, elevation, color, number }) => ({
-                position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number,
+            const points = this.clapDirections.map(({ azimuth, elevation, color, number, ray }) => ({
+                position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number, ray,
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);
+            // a mark with ray: true (the Bond combined direction) also gets a line from the array at the centre
+            for (const { position: [x, y], color, ray } of points) {
+                if (!ray) continue;
+                ctx.beginPath();
+                ctx.moveTo(cx, cy);
+                ctx.lineTo(x, y);
+                ctx.strokeStyle = color;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+            }
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
             ctx.font = "bold 12px system-ui, sans-serif";
