@@ -60,7 +60,7 @@ The 26 extension files originated in Boyu's `multiplayer-prototype` at `1d2837f4
 
 | File | Purpose |
 | --- | --- |
-| [README.zh-CN.md](README.zh-CN.md) | Complete Chinese guide to the branch's setup, algorithms, two modes, file/code changes, and validation status; linked from the English README. |
+| [README-multiplayer-branch.zh-CN.md](README-multiplayer-branch.zh-CN.md) | Complete Chinese guide to the branch's setup, algorithms, two modes, file/code changes, and validation status; linked from the English README. |
 | [README-original-main.md](README-original-main.md) | Exact archive of Ryan's base README; its Git blob remains `c5f4e7b75e43c481ed7a1bc8c197a6e256a1c6af`. |
 | [BRANCH_CHANGES.md](BRANCH_CHANGES.md) | This complete branch manifest. |
 

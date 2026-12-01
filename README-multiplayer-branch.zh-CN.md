@@ -1,4 +1,4 @@
-[English](README.md) | **简体中文**
+[English](README-multiplayer-branch.md) | **简体中文**
 
 # Hear, then Locate — Acoustic Snake
 
@@ -11,7 +11,7 @@
 | 想了解什么 | 对应文档 |
 | --- | --- |
 | 两种新模式的启动方式与玩法 | 本文 |
-| 语言版本 | [English](README.md) / 简体中文 |
+| 语言版本 | [English](README-multiplayer-branch.md) / 简体中文 |
 | 详细算法、API、配置与录音回放 | [MULTIPLAYER.md](MULTIPLAYER.md) |
 | 原版双板接线与校准 | [README-original-main.md](README-original-main.md) |
 | 已有的 LiDAR 房间与游戏引擎 | [snake3d/README.md](snake3d/README.md) |
@@ -219,7 +219,7 @@ node --check snake3d/multiplayer.js
 | [app.py](app.py) | `main()` 识别可选参数 `--multiplayer`，并将其余参数交给 `multiplayer_app.main(argv)` | 提供统一、熟悉的启动入口；默认仍执行原有流程。 |
 | [index.html](index.html) | 新增一个初始隐藏的 Multiplayer 链接 | 当服务支持多人模式时，可以从校准页进入。 |
 | [ui.js](ui.js) | 读取 `snapshot.multiplayer_url`，仅当其值为 `/multiplayer` 时显示链接 | 原版程序运行时不会显示无法访问的多人模式链接。 |
-| [README.md](README.md) | 更新为项目与集成的英文指南，本文件为对应中文版 | 明确模式规则、代码来源、启动命令、文件清单和能力边界。 |
+| [README.md](README-multiplayer-branch.md) | 更新为项目与集成的英文指南，本文件为对应中文版 | 明确模式规则、代码来源、启动命令、文件清单和能力边界。 |
 
 [README-original-main.md](README-original-main.md) 是新增的原始根目录 README 完整归档。已有固件、采集与定位模块、原版 `snake.js` 竞赛，以及导入的 50 个 `snake3d/` 文件均继续复用。扩展通过独立的适配代码和界面文件连接已有功能，不重写导入的游戏引擎。
 

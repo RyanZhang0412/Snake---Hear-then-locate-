@@ -13,8 +13,9 @@ unchanged.
 | GCC-PHAT + SRP | numpy | same arithmetic; `native/parity_check.py` checks they agree |
 | Keyword | wait for 256 ms of quiet, then decode the phrase (Vosk / sherpa) | streaming Vosk, fires when the word shows up in the partial result (`--kws-engine vosk`, default) or the streaming sherpa-onnx spotter (`--kws-engine sherpa`) |
 
-Clap detection (YAMNet), calibration and the cooperative / competitive multiplayer logic stay in Python; with the
-C++ pipeline the array runs in solo mode (continuous direction + "Snake").
+Clap detection (YAMNet), the clap version of Bond and the multiplayer bookkeeping stay in Python. With the C++
+pipeline: solo "snake", Duel keywords with two-talker separation, spoken Bond (optionally with registered players)
+and the vertical calibration votes all come from xvf_core; see the sections below.
 
 ## Build (on the Jetson)
 
