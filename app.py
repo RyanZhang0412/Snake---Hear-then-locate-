@@ -157,7 +157,7 @@ class Engine:
             "transport_format": "pcm16", "format_available": False, "format_active": None,
             "acoustic_mode": "solo", "ws_port": None,
             "pipeline": "python", "native_available": mode == "live" and native_available(), "latency": None,
-            "multi_source": True,
+            "multi_source": True, "mic_sensitivity": 1,
         }
 
     def set_acoustic_feed(self, feed):
@@ -214,6 +214,7 @@ class Engine:
             "pipeline": snap.get("pipeline", "python"),
             "native_available": snap.get("native_available", False),
             "multi_source": snap.get("multi_source", True),
+            "mic_sensitivity": snap.get("mic_sensitivity", 1),
         }
 
     def handle_ws_command(self, request):
@@ -233,6 +234,15 @@ class Engine:
             with self.lock:
                 self.state["multi_source"] = bool(request.get("enabled", True))
             self._sync_native_multi()
+            return {**self.ws_status(), "_broadcast": True}
+        if cmd == "set_mic_sensitivity":
+            level = int(request.get("level", 1))
+            if level not in (0, 1, 2):
+                raise ValueError("level must be 0 (normal), 1 (high) or 2 (max)")
+            with self.lock:
+                self.state["mic_sensitivity"] = level
+            if self.native is not None:
+                self.native.command(f"sens {level}")
             return {**self.ws_status(), "_broadcast": True}
         if cmd == "restart_mic":
             self.restart_mic_async()
@@ -355,6 +365,8 @@ class Engine:
             if field in ("trigger_input", "denoise"):
                 self.speech_until = self.clap_until = 0.
                 self.game_events.clear()
+        if field == "denoise" and self.native is not None:
+            self.native.command(f"denoise {1 if value else 0}")      # the C++ chain only learns it on stdin
         return True
 
     def game_input(self, after):
@@ -674,6 +686,7 @@ class Engine:
                 handshake_line=getattr(args, "spi_handshake_line", 105),
                 array=getattr(args, "array", None), offset=self.offset, denoise=self.state["denoise"])
             self.update(pipeline="cpp")
+            self.native.command(f"sens {self.state.get('mic_sensitivity', 1)}")
             self._sync_native_multi()
         else:
             self.update(pipeline="python")

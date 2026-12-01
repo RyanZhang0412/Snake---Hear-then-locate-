@@ -82,6 +82,7 @@
   #audpanel .alegend { font-size: 11px; line-height: 1.35; color: #8a7a66; margin: -2px 0 4px; display: block; }
   #audpanel #akw { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #audpanel #adb { white-space: nowrap; margin-right: 10px; }
+  #audpanel .microw { margin-top: 2px; padding-top: 2px; border-top: none; }
   #audpanel #alat { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: #2a1d17; }
   #help { position: fixed; bottom: 12px; left: 16px; right: 356px; color: var(--muted); font-size: 13px; font-style: italic; pointer-events: none; }
 
@@ -155,6 +156,8 @@
   <div class="arow small"><span id="adb">— dBFS</span><span id="akw"></span></div>
   <div class="arow small pipe"><span>Device pipeline</span><span><button id="pp-python">Python</button><button id="pp-cpp">C++</button><button id="pp-restart" title="Restart the microphones: reset the ESP32 and both boards, keep the pipeline and all settings (takes a few seconds)">↻ Mic</button></span></div>
   <div class="arow small"><span id="alat">latency: —</span></div>
+  <div class="arow small pipe microw"><span title="Noise reduction: down-weights the background when locating, and (C++) cleans the voice before keyword recognition. Turn it off if far, quiet voices get lost.">Noise reduction</span><span><button id="adn-on">On</button><button id="adn-off">Off</button></span></div>
+  <div class="arow small pipe microw"><span title="Mic sensitivity (C++ pipeline): higher hears quieter, farther voices, but also more noise">Sensitivity</span><span><button data-sens="0">Normal</button><button data-sens="1">High</button><button data-sens="2">Max</button></span></div>
   <div class="arow small pipe hidden" id="abondrow"><span title="Each player says the word alone once; the separation then listens only in those directions (up to 4 players)">Register</span><span><button data-slot="0">P1</button><button data-slot="1">P2</button><button data-slot="2">P3</button><button data-slot="3">P4</button><button id="abondclr">Clear</button></span></div>
   <div class="arow small hidden" id="abondst"></div>
   <div class="arow small"><label title="C++ pipeline, Duel only: find up to two talkers and give each its own keyword recognizer"><input type="checkbox" id="asep" checked> separate two talkers (Duel)</label><span id="abeams"></span></div>
@@ -548,6 +551,15 @@ function setPipeline(name) {
 }
 $("pp-python").onclick = () => setPipeline("python");
 $("pp-cpp").onclick = () => setPipeline("cpp");
+// noise reduction and mic sensitivity; the buttons light up from the server's status, not on click
+const wsSend = m => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(m)); };
+$("adn-on").onclick = () => wsSend({ type: "set_audio", denoise: true });
+$("adn-off").onclick = () => wsSend({ type: "set_audio", denoise: false });
+document.querySelectorAll("#audpanel [data-sens]").forEach(b => b.onclick = () => wsSend({ type: "set_mic_sensitivity", level: +b.dataset.sens }));
+function audMicSettings(msg) {
+  if (typeof msg.denoise === "boolean") { $("adn-on").classList.toggle("on", msg.denoise); $("adn-off").classList.toggle("on", !msg.denoise); }
+  if (Number.isInteger(msg.mic_sensitivity)) document.querySelectorAll("#audpanel [data-sens]").forEach(b => b.classList.toggle("on", +b.dataset.sens === msg.mic_sensitivity));
+}
 $("pp-restart").onclick = () => {
   if (!ws || ws.readyState !== 1) return;
   $("alat").textContent = "restarting the microphones… (a few seconds)";
@@ -610,6 +622,7 @@ function audPanelUpdate(msg) {
       $("acalst").className = "bad"; $("acalst").textContent = "can't start: both boards must be online and the room learned (wait a few s)";
     }
     if (msg.pipeline) audPipeline(msg.pipeline, msg.native_available, msg.status);
+    audMicSettings(msg);
     if (typeof msg.multi_source === "boolean") $("asep").checked = msg.multi_source;
     return;
   }
