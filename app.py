@@ -234,6 +234,9 @@ class Engine:
                 self.state["multi_source"] = bool(request.get("enabled", True))
             self._sync_native_multi()
             return {**self.ws_status(), "_broadcast": True}
+        if cmd == "restart_mic":
+            self.restart_mic_async()
+            return {**self.ws_status(), "restarting": True, "_broadcast": True}
         if cmd == "calibrate":
             started = self.start_reference()
             return {**self.ws_status(), "started": started, "_broadcast": True}
@@ -645,29 +648,61 @@ class Engine:
             if name == self.state["pipeline"]:
                 return
             self.update(status=f"switching to the {'C++' if name == 'cpp' else 'Python'} pipeline", boards=[False, False])
-            if name == "cpp":
-                self.capture_stop.set()
-                if self.capture_thread is not None:
-                    self.capture_thread.join(timeout=6)
-                self._reset_live_state()
-                args = self.live_args
-                self.native = NativeRunner(
-                    self._on_native, serial=getattr(args, "serial", None),
-                    spi_device=getattr(args, "spi_device", "/dev/spidev0.0"),
-                    spi_speed=getattr(args, "spi_speed", 8_000_000),
-                    gpiochip=getattr(args, "spi_gpiochip", "/dev/gpiochip0"),
-                    handshake_line=getattr(args, "spi_handshake_line", 105),
-                    array=getattr(args, "array", None), offset=self.offset, denoise=self.state["denoise"])
-                self.update(pipeline="cpp")
-                self._sync_native_multi()
-            else:
-                if self.native is not None:
-                    self.native.close()
-                    self.native = None
-                self._reset_live_state()
-                self.update(pipeline="python")
-                self.capture_stop.clear()
-                threading.Thread(target=self.start_live, args=(self.live_args,), name="capture", daemon=True).start()
+            self._stop_capture()
+            self._start_capture(name)
+
+    def _stop_capture(self):
+        """Stop whichever chain is running; frees the serial port, the SPI device and the handshake GPIO."""
+        if self.native is not None:
+            self.native.close()
+            self.native = None
+        self.capture_stop.set()
+        if self.capture_thread is not None and self.capture_thread.is_alive():
+            self.capture_thread.join(timeout=6)
+        self._reset_live_state()
+
+    def _start_capture(self, name):
+        """Start a chain from scratch. Both reset the ESP32 (RTS pulse), check both boards' firmware (DIAG), route
+        the microphones (CONTROL) and start streaming (START)."""
+        if name == "cpp":
+            args = self.live_args
+            self.native = NativeRunner(
+                self._on_native, serial=getattr(args, "serial", None),
+                spi_device=getattr(args, "spi_device", "/dev/spidev0.0"),
+                spi_speed=getattr(args, "spi_speed", 8_000_000),
+                gpiochip=getattr(args, "spi_gpiochip", "/dev/gpiochip0"),
+                handshake_line=getattr(args, "spi_handshake_line", 105),
+                array=getattr(args, "array", None), offset=self.offset, denoise=self.state["denoise"])
+            self.update(pipeline="cpp")
+            self._sync_native_multi()
+        else:
+            self.update(pipeline="python")
+            self.capture_stop.clear()
+            threading.Thread(target=self.start_live, args=(self.live_args,), name="capture", daemon=True).start()
+
+    def restart_mic(self):
+        """One-click microphone restart: stop the capture, reset the ESP32 and both boards, and start the same
+        pipeline again. Mode, two-talker separation, calibration and Bond registrations are kept. Blocks for a few
+        seconds; callers run it on a thread."""
+        if self.mode != "live" or self.live_args is None:
+            raise ValueError("the microphones can only be restarted during live capture")
+        with self.pipeline_lock:
+            name = self.state["pipeline"]
+            print("Restarting the microphones on the", name, "pipeline", flush=True)
+            self.update(status="restarting the microphones (ESP32 reset, both boards re-initialised)", boards=[False, False])
+            self._stop_capture()
+            self._start_capture(name)
+
+    def restart_mic_async(self):
+        if self.mode != "live" or self.live_args is None:
+            raise ValueError("the microphones can only be restarted during live capture")
+        def run():
+            try:
+                self.restart_mic()
+            except Exception as exc:                 # report instead of killing the thread silently
+                print("Microphone restart failed:", exc, flush=True)
+                self.update(status=f"microphone restart failed: {exc}", error=True)
+        threading.Thread(target=run, name="restart-mic", daemon=True).start()
 
     def _reset_live_state(self):
         with self.lock:
@@ -956,6 +991,13 @@ def handler_for(engine):
             if self.path == "/api/calibrate":
                 started = engine.start_reference()
                 self.send_json({"started": started}, 200 if started else 409)
+            elif self.path == "/api/restart_mic":
+                try:
+                    engine.restart_mic_async()
+                except ValueError as exc:
+                    self.send_json({"error": str(exc)}, 409)
+                    return
+                self.send_json({"restarting": True}, 202)
             elif self.path == "/api/audio-preview":
                 clip = engine.capture_preview()
                 if clip is None:
