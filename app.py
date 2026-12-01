@@ -21,6 +21,15 @@ from sound_events import ClapMonitor, Yamnet, pcm_levels
 from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
 from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
 from native_pipeline import NativeRunner, native_available
+
+# spoken Bond (C++ pipeline): words within a second add up; same speaker = within 35 deg; cancel below 25% of the forces
+BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = 1.0, 35., .25
+
+
+def _unit_cw(azimuth, elevation):
+    """Array axes [front, right, up]; azimuth clockwise from front, like the frames sent to the game."""
+    az, el = math.radians(azimuth), math.radians(elevation)
+    return np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
 from tracking import DirectionTracker, SoundActivity
 
 ROOT = Path(__file__).resolve().parent
@@ -110,6 +119,7 @@ class Engine:
         self.window_started = self.window_arrival = self.voice_last_active = None
         self.native_latency = {}
         self.duel_last = {}
+        self.bond_words = []
         threading.Thread(target=self._stop_capture_on_shutdown, name="capture-shutdown", daemon=True).start()
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
@@ -164,10 +174,11 @@ class Engine:
         return self.ws_status()
 
     def _sync_native_multi(self):
-        """Two-talker separation in xvf_core: only for the keyword Duel, where two players can speak at once."""
+        """Two-talker separation in xvf_core: Duel and spoken Bond, where two players can speak at once."""
         native = self.native
         if native is not None:
-            on = self.state.get("acoustic_mode") == "competitive" and self.state.get("multi_source", True)
+            on = (self.state.get("acoustic_mode") in ("competitive", "cooperative")
+                  and self.state.get("multi_source", True))
             native.command(f"multi {1 if on else 0}")
 
     def ws_status(self):
@@ -671,6 +682,9 @@ class Engine:
             if self.state.get("acoustic_mode") == "competitive":
                 self._native_duel_keyword(keyword, direction, message)
                 return
+            if self.state.get("acoustic_mode") == "cooperative":
+                self._native_bond_word(keyword, direction, message)
+                return
             if keyword != "snake":
                 return
             with self.lock:
@@ -723,6 +737,43 @@ class Engine:
                                telemetry_only=False,
                                extra={"player_id": pid, "keyword": keyword, "event_source": "native",
                                       "beam": message.get("beam"), "beams": message.get("beams")})
+
+    def _bond_words(self):
+        """Words that count in the spoken Bond mode: "snake" plus the roster keywords."""
+        return {"snake", *self._keyword_players()}
+
+    def _native_bond_word(self, keyword, direction, message):
+        """Spoken Bond: every word heard in the last second pulls the one snake towards its speaker.
+
+        Each separated talker is a force along their direction, weighted by how loud the word was (RMS of the
+        separated output, the same idea as the clap version). A talker repeating a word within 35 degrees replaces
+        their own earlier force. Near-cancelling forces leave the heading alone; the snake keeps going.
+        """
+        if keyword not in self._bond_words() or direction is None or direction.get("azimuth") is None:
+            return
+        now = time.monotonic()
+        az, el = float(direction["azimuth"]), float(direction.get("elevation") or 0.)
+        weight = max(float(message.get("rms") or 0.), 1e-6)
+        with self.lock:
+            words = [w for w in self.bond_words if now - w["t"] < BOND_WINDOW_S
+                     and abs((w["azimuth"] - az + 180) % 360 - 180) >= BOND_SAME_DEG]
+            words.append({"t": now, "azimuth": az, "elevation": el, "weight": weight, "keyword": keyword})
+            self.bond_words = words
+            self.native_latency = {**self.native_latency, **(message.get("lat") or {})}
+        total = sum(w["weight"] for w in words)
+        vector = sum(w["weight"] * _unit_cw(w["azimuth"], w["elevation"]) for w in words)
+        magnitude = float(np.linalg.norm(vector))
+        contributors = [{"keyword": w["keyword"], "azimuth": round(w["azimuth"], 1), "elevation": round(w["elevation"], 1),
+                         "share": round(w["weight"] / total, 3)} for w in words]
+        cancelled = magnitude <= BOND_CANCEL * total
+        resultant = None
+        if not cancelled:
+            x, y, z = vector / magnitude
+            resultant = {"azimuth": round(math.degrees(math.atan2(y, x)) % 360, 1),
+                         "elevation": round(math.degrees(math.asin(max(-1., min(1., z)))), 1)}
+        self._publish_acoustic(direction=resultant, candidates=[], event="coop_word", telemetry_only=False,
+                               extra={"keyword": keyword, "contributors": contributors, "cancelled": cancelled,
+                                      "event_source": "native"})
 
     def _native_fallback(self):
         try:

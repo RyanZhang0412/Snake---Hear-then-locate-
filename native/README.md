@@ -98,3 +98,14 @@ localize.py; parity_check.py compares both). On stdin `calibrate`, xvf_core send
 usable window for 5 s. The engine keeps the same median/support rule as the Python path, saves calibration.json,
 and sends the new `offset` back. The game's sphere panel has the button. A fresh calibration can be undone for a
 minute (`{"type":"calibrate_undo"}`), because one done without a source at board height silently ruins elevation.
+
+## Spoken Bond (one snake, everyone steers by voice)
+
+The cooperative mode no longer needs claps or registration on the C++ pipeline. Two-talker separation is on, and
+every separated keyword ("snake" or any roster word) is a force towards its speaker. The weight is how loud the word
+was: the peak RMS of that separated output over the last 0.5 s before the AGC, sent as `rms` on the event. app.py
+sums the words of the last second. A talker within 35° who repeats a word replaces their own earlier force. It
+publishes `event: "coop_word"` with the resultant and the contributors with their shares. If the resultant is under
+25% of the total weight, the voices cancelled and the event has no direction, so the snake keeps its heading. The
+game switches to the C++ pipeline by itself when Bond starts with microphones. The clap version still runs on the
+Python pipeline.

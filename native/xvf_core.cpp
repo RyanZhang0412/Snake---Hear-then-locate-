@@ -1018,7 +1018,9 @@ struct MultiSource {
 // one recognizer thread per separated output: two Vosk decoders plus localization don't fit one core's 64 ms hop
 struct SpotWorker {
   struct Chunk { std::vector<float> pcm; Estimate dir; std::string beams; double arrival; double tw;
-                 std::vector<std::pair<double, Estimate>> recent; };          // mono: the phrase's windows instead of a beam
+                 std::vector<std::pair<double, Estimate>> recent;            // mono: the phrase's windows instead of a beam
+                 double rms = 0; };                                          // separated output before the AGC
+  std::deque<std::pair<double, double>> levels;                              // (time, rms) of this output's recent chunks
   VoskSpotter sp; int beam = 0; bool mono = false; std::atomic<double> usedUntil{-1e9}; std::thread th; std::mutex m; std::condition_variable cv; std::deque<Chunk> q; bool stop = false;
   static inline std::mutex firedM; static inline std::map<std::string, double> lastFired;
   void push(Chunk &&c) {
@@ -1052,6 +1054,8 @@ struct SpotWorker {
       { std::unique_lock<std::mutex> g(m); cv.wait(g, [&] { return stop || !q.empty(); }); if (stop) return; c = std::move(q.front()); q.pop_front(); }
       double tk = now_s();
       if (mono) { run_mono(c, tk); continue; }
+      levels.emplace_back(c.tw, c.rms);
+      while (!levels.empty() && c.tw - levels.front().first > .5) levels.pop_front();
       for (auto &kw : sp.feed(c.pcm)) {
         {
           // a loud talker leaks into the other output: the same word twice within 0.6 s counts once
@@ -1061,7 +1065,9 @@ struct SpotWorker {
           lastFired[kw] = c.tw;
         }
         double kwMs = (now_s() - c.arrival) * 1000, decMs = (now_s() - tk) * 1000;
-        emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk-multi\",\"beam\":" + std::to_string(beam) + ",\"keyword\":\"" + esc(kw) +
+        // the word's loudness (peak chunk RMS over the last 0.5 s): the force of this talker in the Bond vector sum
+        double rms = 0; for (auto &l : levels) rms = std::max(rms, l.second);
+        emit("{\"t\":\"event\",\"event\":\"speech\",\"engine\":\"vosk-multi\",\"beam\":" + std::to_string(beam) + ",\"rms\":" + num(rms, 6) + ",\"keyword\":\"" + esc(kw) +
              "\",\"direction\":" + est_json(c.dir, false) + ",\"beams\":" + c.beams +
              ",\"lat\":{\"keyword_ms\":" + num(kwMs, 2) + ",\"decode_ms\":" + num(decMs, 2) + "}}");
       }
@@ -1280,15 +1286,16 @@ int main(int argc, char **argv) {
               fedUntil = end;
               std::string beams = ms.beams_json();
               for (int b = 0; b < 2; b++) {
-                std::vector<float> &x = ms.out[b]; double pk = 0;
+                std::vector<float> &x = ms.out[b]; double pk = 0, ss = 0;
                 if (x.empty()) continue;
-                for (float v : x) pk = std::max(pk, (double)std::fabs(v));
+                for (float v : x) { pk = std::max(pk, (double)std::fabs(v)); ss += (double)v * v; }
+                double rawRms = sqrt(ss / x.size());
                 sepAgc[b] = std::max(pk, sepAgc[b] * pow(.5, x.size() / (3.0 * RATE)));
                 double gain = std::min(.5 / std::max(sepAgc[b], 1e-6), kwsGainMax);
                 for (auto &v : x) v = (float)std::clamp(v * gain, -1.0, 1.0);
                 Estimate d; d.hasAz = d.hasEl = true; d.az = round(ms.beam[b].az * 10) / 10; d.el = round(ms.beam[b].el * 10) / 10;
                 d.score = round(ms.beam[b].votes / (ms.beam[b].votes + 100) * 1000) / 1000;
-                sep[b].push({std::move(x), d, beams, w.arrival, tw});
+                sep[b].push({std::move(x), d, beams, w.arrival, tw, {}, rawRms});
                 x.clear();
               }
             } else if (end > from) {
