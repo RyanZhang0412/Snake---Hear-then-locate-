@@ -1,0 +1,150 @@
+{
+ "name": "scene_1202_2001_levelled",
+ "source": "scene_1202_2001_levelled.pcd",
+ "frame": "metres; x right, y forward, z up; origin = arena centre on the floor",
+ "arena": {
+  "half_x": 5.0,
+  "half_y": 5.0,
+  "height": 2.0
+ },
+ "voxel": {
+  "size": 0.1,
+  "nx": 100,
+  "ny": 100,
+  "nz": 20,
+  "origin": [
+   -5.0,
+   -5.0,
+   0.0
+  ],
+  "order": "x fastest, then y, then z",
+  "values": "0 free, 1 solid, 2+i food object i (id i+1)"
+ },
+ "points": {
+  "file": "points.bin",
+  "n": 65784,
+  "layout": "float32 n*3 xyz, then uint8 n labels (0 scene, i food object id)"
+ },
+ "start": [
+  0.05,
+  0.05,
+  0.55
+ ],
+ "floor": {
+  "plane_abcd": [
+   0.00457,
+   0.01366,
+   0.9999,
+   -0.31341
+  ],
+  "tilt_deg": 0.83,
+  "inliers": 12019,
+  "inlier_ratio_of_slab": 0.28
+ },
+ "objects": [
+  {
+   "id": 1,
+   "points": 4927,
+   "voxels": 1195,
+   "reachable": true,
+   "center": [
+    1.19,
+    -1.366,
+    0.286
+   ],
+   "top_m": 0.87,
+   "extent_m": 1.27
+  },
+  {
+   "id": 2,
+   "points": 3213,
+   "voxels": 479,
+   "reachable": true,
+   "center": [
+    0.12,
+    -1.22,
+    0.202
+   ],
+   "top_m": 0.55,
+   "extent_m": 0.62
+  },
+  {
+   "id": 3,
+   "points": 1170,
+   "voxels": 467,
+   "reachable": true,
+   "center": [
+    -1.941,
+    -0.109,
+    0.384
+   ],
+   "top_m": 0.95,
+   "extent_m": 0.55
+  },
+  {
+   "id": 4,
+   "points": 265,
+   "voxels": 264,
+   "reachable": true,
+   "center": [
+    -0.328,
+    4.819,
+    0.189
+   ],
+   "top_m": 0.51,
+   "extent_m": 0.43
+  },
+  {
+   "id": 5,
+   "points": 91,
+   "voxels": 197,
+   "reachable": true,
+   "center": [
+    -2.03,
+    -0.973,
+    0.633
+   ],
+   "top_m": 0.75,
+   "extent_m": 0.32
+  },
+  {
+   "id": 6,
+   "points": 84,
+   "voxels": 136,
+   "reachable": true,
+   "center": [
+    -3.814,
+    4.826,
+    0.604
+   ],
+   "top_m": 1.45,
+   "extent_m": 0.13
+  }
+ ],
+ "params": {
+  "center": [
+   0.0,
+   0.0
+  ],
+  "side": 10.0,
+  "yaw_deg": 0.0,
+  "voxel": 0.1,
+  "play_h": 2.0,
+  "band": [
+   0.05,
+   1.5
+  ],
+  "wall_band": [
+   1.8,
+   3.0
+  ],
+  "view_h": 3.0,
+  "view_voxel": 0.03,
+  "eps": 0.12,
+  "min_cluster_pts": 30,
+  "max_food_extent": 2.0,
+  "min_top": 0.25,
+  "solid_min_pts": 2,
+  "food_pad": 3
+ }
+}
