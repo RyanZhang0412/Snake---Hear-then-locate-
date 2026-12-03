@@ -41,6 +41,8 @@ ap.add_argument("--band", type=float, nargs=2, default=[0.05, 1.5], help="object
 ap.add_argument("--wall-band", type=float, nargs=2, default=[1.8, 3.0], help="only floor-to-ceiling structure reaches this")
 ap.add_argument("--view-h", type=float, default=3.0, help="display points up to this height, m")
 ap.add_argument("--view-voxel", type=float, default=0.03)
+ap.add_argument("--show", type=float, nargs=2, metavar=("MIN", "MAX"),
+                help="only display points between these heights, m (e.g. 0.06 1.95 hides the floor and a low ceiling); collision is unchanged")
 ap.add_argument("--eps", type=float, default=0.12, help="DBSCAN radius, m")
 ap.add_argument("--min-cluster-pts", type=int, default=30)
 ap.add_argument("--max-food-extent", type=float, default=2.0)
@@ -145,9 +147,10 @@ if bad:
     log(f"unreachable objects (kept, but not counted for the win): {bad}")
 
 # ---- write ----------------------------------------------------------------------------------------
-Qd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(Q))
+shown = np.arange(len(Q)) if not a.show else np.flatnonzero((Q[:, 2] > a.show[0]) & (Q[:, 2] < a.show[1]))
+Qd = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(Q[shown]))
 _, _, idx = Qd.voxel_down_sample_and_trace(a.view_voxel, Qd.get_min_bound(), Qd.get_max_bound())
-keep = np.array([ix[0] for ix in idx]) if len(idx) else np.arange(len(Q))
+keep = shown[np.array([ix[0] for ix in idx])] if len(idx) else shown
 with open(out / "points.bin", "wb") as f:
     f.write(Q[keep].astype(np.float32).tobytes()); f.write(lab[keep].tobytes())
 (out / "voxels.bin").write_bytes(vox.tobytes())
