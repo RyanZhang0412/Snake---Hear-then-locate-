@@ -1,6 +1,6 @@
 {
- "name": "scene_1202_2001_dense",
- "source": "scene_1202_2001_dense.pcd",
+ "name": "scene_1202_2001_raw",
+ "source": "scene_1202_2001_raw.pcd",
  "frame": "metres; x right, y forward, z up; origin = arena centre on the floor",
  "arena": {
   "half_x": 5.0,
@@ -22,7 +22,7 @@
  },
  "points": {
   "file": "points.bin",
-  "n": 103967,
+  "n": 271640,
   "layout": "float32 n*3 xyz, then uint8 n labels (0 scene, i food object id)"
  },
  "start": [
@@ -32,118 +32,118 @@
  ],
  "floor": {
   "plane_abcd": [
-   0.00707,
-   0.01307,
-   0.99989,
-   -0.04193
+   0.008,
+   0.00629,
+   0.99995,
+   -0.04515
   ],
-  "tilt_deg": 0.85,
-  "inliers": 35181,
-  "inlier_ratio_of_slab": 0.206
+  "tilt_deg": 0.58,
+  "inliers": 106391,
+  "inlier_ratio_of_slab": 0.268
  },
  "objects": [
   {
    "id": 1,
-   "points": 10092,
-   "voxels": 1827,
+   "points": 11900,
+   "voxels": 1836,
    "reachable": true,
    "center": [
-    -2.2,
-    -1.139,
-    0.446
+    -2.199,
+    -1.132,
+    0.427
    ],
    "top_m": 1.07,
    "extent_m": 1.14
   },
   {
    "id": 2,
-   "points": 3514,
-   "voxels": 853,
+   "points": 4472,
+   "voxels": 838,
    "reachable": true,
    "center": [
-    3.218,
-    2.374,
-    0.509
+    3.22,
+    2.389,
+    0.51
    ],
-   "top_m": 1.02,
-   "extent_m": 0.62
+   "top_m": 1.0,
+   "extent_m": 0.63
   },
   {
    "id": 3,
-   "points": 664,
-   "voxels": 137,
+   "points": 868,
+   "voxels": 156,
    "reachable": true,
    "center": [
-    3.746,
-    2.375,
-    0.151
+    3.745,
+    2.377,
+    0.138
    ],
-   "top_m": 0.34,
+   "top_m": 0.32,
    "extent_m": 0.29
   },
   {
    "id": 4,
-   "points": 221,
-   "voxels": 401,
+   "points": 223,
+   "voxels": 422,
    "reachable": true,
    "center": [
-    3.146,
-    2.895,
-    0.819
+    3.144,
+    2.894,
+    0.809
    ],
-   "top_m": 1.2,
+   "top_m": 1.18,
    "extent_m": 0.45
   },
   {
    "id": 5,
-   "points": 127,
-   "voxels": 179,
+   "points": 148,
+   "voxels": 180,
    "reachable": true,
    "center": [
-    4.427,
+    4.429,
     2.375,
-    0.243
+    0.234
    ],
-   "top_m": 0.39,
+   "top_m": 0.38,
    "extent_m": 0.17
   },
   {
    "id": 6,
-   "points": 101,
-   "voxels": 281,
+   "points": 111,
+   "voxels": 246,
    "reachable": true,
    "center": [
-    3.2,
-    3.636,
-    0.235
+    1.282,
+    -2.171,
+    0.333
    ],
-   "top_m": 0.64,
-   "extent_m": 0.23
-  },
-  {
-   "id": 7,
-   "points": 95,
-   "voxels": 236,
-   "reachable": true,
-   "center": [
-    1.283,
-    -2.17,
-    0.322
-   ],
-   "top_m": 0.48,
+   "top_m": 0.49,
    "extent_m": 0.18
   },
   {
-   "id": 8,
-   "points": 71,
-   "voxels": 96,
+   "id": 7,
+   "points": 108,
+   "voxels": 348,
    "reachable": true,
    "center": [
-    3.137,
-    2.754,
-    0.472
+    3.184,
+    3.619,
+    0.264
    ],
-   "top_m": 0.7,
+   "top_m": 0.61,
+   "extent_m": 0.23
+  },
+  {
+   "id": 8,
+   "points": 74,
+   "voxels": 104,
+   "reachable": true,
+   "center": [
+    3.136,
+    2.759,
+    0.452
+   ],
+   "top_m": 0.68,
    "extent_m": 0.37
   }
  ],
@@ -165,7 +165,7 @@
    1.65
   ],
   "view_h": 3.0,
-  "view_voxel": 0.015,
+  "view_voxel": 0.003,
   "show": [
    0.06,
    1.65
