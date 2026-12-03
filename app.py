@@ -22,10 +22,10 @@ from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, Speec
 from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
 from native_pipeline import NativeRunner, native_available
 
-# spoken Bond (C++ pipeline): both players say the same word; words within a second add up; same speaker = within
+# spoken Bond (C++ pipeline): both players say the same word; words within 0.5 s add up; same speaker = within
 # 35 deg; cancel below 25% of the forces. The same word on the other separated output within 0.6 s at under 35% of
 # the louder one's level is that talker leaking through, not a second player.
-BOND_WORD, BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = "snake", 1.0, 35., .25
+BOND_WORD, BOND_WINDOW_S, BOND_SAME_DEG, BOND_CANCEL = "snake", 0.5, 35., .25
 LEAK_WINDOW_S, LEAK_RATIO = .6, .35
 # Duel: the same keyword again within 0.6 s is the same player (or their voice leaking into the other output)
 DUEL_COOLDOWN_S = .6
