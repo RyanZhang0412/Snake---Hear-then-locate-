@@ -195,7 +195,14 @@ import { Level, createWorld, addSnake, setTarget, setSpeed, setSpeedLevel, step,
 import { findStarts } from "./multiplayer_rules.mjs";
 
 const Q = new URLSearchParams(location.search);
-const LEVEL_DIR = (Q.get("level") || "levels/hall_0807/").replace(/([^/])$/, "$1/");
+// named maps: ?map=test (the original hall) or ?map=school (the scan of 2026-12-02); ?level=<dir> still works
+const MAPS = { test: { dir: "levels/hall_0807/", name: "Test" }, school: { dir: "levels/scene_1202/", name: "School" } };
+const MAP = MAPS[Q.get("map")] || (Q.get("level") ? null : MAPS.test);
+const LEVEL_DIR = (Q.get("level") || MAP.dir).replace(/([^/])$/, "$1/");
+if (MAP) {
+  document.title = `Acoustic Snake ${MAP.name}`;
+  document.querySelector("#topbar .title").textContent = `Acoustic Snake ${MAP.name}`;
+}
 const $ = id => document.getElementById(id);
 const cv = $("cv"), gl = cv.getContext("webgl2", { antialias: true, alpha: true });
 
