@@ -1139,7 +1139,7 @@ struct SpotWorker {
 struct Args {
   std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
   std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
-  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed, cleantest; bool multi = false;
+  int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed, cleantest; bool multi = false; int beamEvery = 8;
 };
 
 static void process_selftest(const Args &a) {
@@ -1189,7 +1189,7 @@ static void process_multitest(const Args &a) {
     double t = (double)s0 / RATE, c0 = now_s();
     ms.feed(&audio[s0 * NCH], HOP, corr, t);
     procS += now_s() - c0;
-    if (nh % 8 == 0) printf("t=%5.2f beams=%s\n", t, ms.beams_json().c_str());
+    if (nh % a.beamEvery == 0) printf("t=%5.2f beams=%s\n", t, ms.beams_json().c_str());
     if (!vk) { for (auto &o : ms.out) o.clear(); continue; }
     std::vector<float> m(HOP);
     for (int i = 0; i < HOP; i++) { double v = 0; for (int c = 0; c < 4; c++) v += audio[(s0 + i) * NCH + c]; m[i] = (float)(v / (4 * FULL_SCALE)); }
@@ -1270,7 +1270,7 @@ int main(int argc, char **argv) {
     else if (k == "--kws-engine") a.engine = v(); else if (k == "--vosk-model") a.voskModel = v();
     else if (k == "--words") { a.words.clear(); std::stringstream ss(v()); std::string w; while (std::getline(ss, w, ',')) a.words.push_back(w); }
     else if (k == "--no-denoise") a.denoise = false; else if (k == "--selftest") a.selftest = v();
-    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v(); else if (k == "--fixed") a.fixed = v(); else if (k == "--cleantest") a.cleantest = v();
+    else if (k == "--multi") a.multi = true; else if (k == "--multitest") a.multitest = v(); else if (k == "--fixed") a.fixed = v(); else if (k == "--cleantest") a.cleantest = v(); else if (k == "--beam-every") a.beamEvery = std::max(1, std::stoi(v()));
     else { fprintf(stderr, "unknown argument %s\n", k.c_str()); return 2; }
   }
   if (HOP < 256 || HOP > WINDOW || WINDOW % HOP) { fprintf(stderr, "--hop must divide 4096 and be >= 256\n"); return 2; }
