@@ -1,5 +1,5 @@
 Acoustic Snake: Hear, then Locate
-EECS 452, Fall 2026, Team #
+EECS 452, Fall 2026, Team 3
 
 A 3D snake game in a LiDAR scan of a real room. Two stacked XVF3800 microphone
 boards form an 8-microphone array; the system recognizes WHAT a player says
@@ -7,16 +7,16 @@ boards form an 8-microphone array; the system recognizes WHAT a player says
 steers the snake). Two players can speak at the same time.
 
 Team members
-  Ruiyang Zhang   <uniqname>@umich.edu
-  Yiduo Liu       <uniqname>@umich.edu
+  Ruiyang Zhang   zhryan@umich.edu
+  Yiduo Liu       liuyiduo@umich.edu
   Boyu Jin        boyujin@umich.edu
-  Zhebin Jin      <uniqname>@umich.edu
+  Zhebin Jin      zhebin@umich.edu
 
 Contents
   README.txt              this file
   COPYRIGHT.txt           copyright and license
-  2026-Team-#-final.pdf   final report
-  2026-Team-#-poster.pdf  final poster
+  2026-Team-3-final.pdf   final report
+  2026-Team-3-poster.pdf  final poster
   videos/                 demo videos, or VIDEO_LINKS.txt with hidden YouTube links
   src/                    source code
     OVERVIEW.txt          what the source files are and how they work together
