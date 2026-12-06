@@ -2,3 +2,7 @@
 *.cmd text eol=crlf
 *.png binary
 *.tflite binary
+
+# keep git housekeeping files out of the submission zip (git archive)
+.gitignore export-ignore
+.gitattributes export-ignore

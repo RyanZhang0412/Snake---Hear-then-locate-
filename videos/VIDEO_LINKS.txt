@@ -1,0 +1,10 @@
+Demo videos (hidden YouTube links)
+
+1. <URL>
+   <one-line description, e.g. Solo mode: one player steers the snake by saying "snake" from different directions>
+
+2. <URL>
+   <description, e.g. Duel mode: two players say "snake" and "rocket" at the same time>
+
+3. <URL>
+   <description, e.g. Bond mode: two players steer one snake together>

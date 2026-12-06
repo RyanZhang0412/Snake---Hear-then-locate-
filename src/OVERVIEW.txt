@@ -1,0 +1,94 @@
+Acoustic Snake: source code overview
+====================================
+
+Theory of operation
+-------------------
+1. Capture. Two Seeed reSpeaker XVF3800 4-microphone boards are stacked 6 cm
+   apart, giving 8 microphones. An ESP32 reads both boards over I2S
+   (8 channels, 16 kHz, 32-bit), compresses the samples losslessly and sends
+   them to a Jetson Orin Nano over SPI (or over Wi-Fi UDP to a laptop).
+2. Localization. Every 64 ms window, GCC-PHAT is computed for all 28
+   microphone pairs. Steered response power (SRP) sums these correlations over
+   a 3-degree grid of directions on the sphere; the peak is the talker's
+   azimuth and elevation. Pairs within a board give azimuth, pairs across the
+   two boards give elevation. A one-time "vertical calibration" measures the
+   small sample offset between the two boards so that elevation is unbiased.
+3. Keywords. A streaming Vosk recognizer listens for the players' keywords
+   ("snake", "rocket"). The keyword is bound to the stable direction of the
+   last few windows. Optional delay-and-sum beamforming toward that direction
+   plus spectral subtraction cleans the audio before recognition.
+4. Two simultaneous talkers. Speech is sparse in time-frequency, so every
+   time-frequency cell votes for a direction. Up to two peaks (or up to four
+   registered player directions) become beams; a per-frequency least-squares
+   solve separates the beams, and each beam gets its own recognizer thread.
+5. Game. A browser WebGL game. The level is a LiDAR scan (Livox Mid-360 +
+   FAST-LIO) of a real room: RANSAC removes the floor, temporal voxel
+   filtering removes moving people, structure columns become walls and DBSCAN
+   clusters of objects become food. The heard direction turns the snake.
+   Camera mode instead estimates the index-finger direction with MediaPipe
+   keypoints + PCA, corrected by a region-wise calibration.
+
+How the files work together
+---------------------------
+  ESP32 firmware ──SPI──> app.py ──WebSocket :8765──> snake3d/game.html
+                           │ (or native/xvf_core, the C++ pipeline,
+                           │  started by native_pipeline.py)
+                           └── HTTP :8000 serves all web pages
+
+Main program and audio pipeline (Python)
+  app.py                 Main server: capture thread, localization engine,
+                         calibration, HTTP + WebSocket, switches between the
+                         Python and C++ pipelines, routes keywords to players
+                         (Duel) and does the vector sum (Bond).
+  stream.py              Reads the ESP32 audio over SPI, USB serial or Wi-Fi.
+  localize.py            GCC-PHAT + SRP localizer on the 3-degree sphere grid.
+  tracking.py            Smooths and tracks the direction over time.
+  speech_events.py       Speech activity and keyword triggers (Python path).
+  sound_events.py        Clap detection with the YAMNet model (yamnet.tflite).
+  spatial_claps.py       Localizes claps for the clap-based Bond mode.
+  mic_preview.py         Short audio previews for the web UI.
+  acoustic_ws.py         WebSocket message helpers (format: ACOUSTIC_PROTOCOL.md).
+  windows_wifi.py        Reads Wi-Fi credentials on Windows for the ESP32.
+  array.json             Array geometry: board spacing, mic positions.
+
+C++ pipeline (fast path on the Jetson)
+  native/xvf_core.cpp    SPI capture, GCC-PHAT/SRP, two-talker separation
+                         (MultiSource), keyword cleaning, Vosk worker threads,
+                         calibration votes. About 10-20 ms per window.
+  native/CMakeLists.txt  Build file.
+  native_pipeline.py     Starts xvf_core and forwards its output to app.py.
+  native/multi_sim.py    Simulates two talkers on the array (for --multitest).
+  native/parity_check.py Checks the C++ localizer against localize.py.
+
+Multiplayer
+  multiplayer_app.py, mp_bridge.py, multiplayer_core.py, multiplayer_speech.py
+                         Player roster, keyword-to-player routing, clap Bond,
+                         API for snake3d/multiplayer.html.
+  mp_audio_file.py, mp_replay.py, mp_demo_sender.py
+                         Replay recorded audio / simulated players.
+  multiplayer_config*.json  Player names and keywords.
+
+Game (browser)
+  snake3d/game.html      Main game: Solo / Duel / Bond; microphone, camera or
+                         keyboard input; direction sphere; calibration UI.
+  snake3d/snake3d.js     3D snake engine (movement, collisions, food).
+  snake3d/multiplayer_rules.mjs  Rules for two snakes (biting, scoring).
+  snake3d/hand_tracker.js, hand_direction.js  Camera finger direction.
+  snake3d/levels/        Exported LiDAR levels (Test = hall_0807,
+                         School = scene_1202).
+  snake3d/map/           LiDAR scan -> level exporter (export_level3d.py).
+  sphere.js              Direction sphere drawn in the game and on index.html.
+  index.html, ui.js, style.css  Array test page with the live sphere.
+  snake.html, snake.js, game_rules.mjs  Original 2D prototype.
+
+Firmware and scripts
+  firmware/esp32/        ESP-IDF firmware for the ESP32 (I2S in, SPI/UDP out).
+  scripts/               Jetson service setup, microphone restart.
+  *.cmd                  Windows launchers.
+
+Tests
+  tests/                 Python unit tests (python -m pytest tests).
+  snake3d/tests/         Game logic tests (node snake3d/tests/<file>.mjs).
+
+More detail: README.md (deployment guide), native/README.md (C++ pipeline),
+MULTIPLAYER.md, ACOUSTIC_PROTOCOL.md, snake3d/README.md (LiDAR maps).

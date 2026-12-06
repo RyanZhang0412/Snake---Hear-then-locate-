@@ -22,3 +22,4 @@ captures/
 recordings/
 models/
 calibration.json
+*-report.zip

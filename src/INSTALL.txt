@@ -1,0 +1,65 @@
+Acoustic Snake: installation
+============================
+The full step-by-step guide with wiring tables is README.md (Chinese).
+Summary:
+
+Hardware (see ../design/)
+  - 2x Seeed reSpeaker XVF3800 boards stacked 6.0 cm apart, USB-C facing the
+    players; geometry in array.json.
+  - ESP32: I2S from both boards (BCLK GPIO26, LRCK GPIO25, DATA GPIO34/35).
+  - ESP32 -> Jetson SPI: GPIO23->pin 19 MOSI, GPIO19->pin 21 MISO,
+    GPIO18->pin 23 SCLK, GPIO5->pin 24 CS0, GPIO27->pin 29 handshake, GND->pin 6.
+    ESP32 USB serial also plugged into the Jetson.
+
+ESP32 firmware (ESP-IDF 5.x)
+  cd firmware/esp32 && idf.py build flash
+
+Jetson Orin Nano (JetPack 6, Ubuntu 22.04)
+  sudo /opt/nvidia/jetson-io/jetson-io.py      # enable spi1, reboot
+  sudo usermod -aG dialout,gpio $USER
+  sudo apt install python3-libgpiod python3-venv cmake g++
+  python3 -m venv --system-site-packages .venv
+  .venv/bin/pip install -r requirements-multiplayer.txt sherpa-onnx==2.0.3 spidev
+
+Models (not included, put under src/models/)
+  models/vosk-model-small-en-us-0.15/
+      https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+  models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/   (optional)
+      https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
+
+C++ pipeline
+  cd native
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DSHERPA_LIB_DIR=<venv>/lib/python3.10/site-packages/sherpa_onnx/lib \
+        -DVOSK_LIB_DIR=<venv>/lib/python3.10/site-packages/vosk
+  cmake --build build -j4 --clean-first     # --clean-first: the Jetson clock can jump back
+
+Camera mode (optional)
+  bash snake3d/tools/fetch_vendor.sh        # downloads MediaPipe (~37 MB)
+
+Run
+  .venv/bin/python app.py --multiplayer --live --spi --bind 0.0.0.0 \
+        --port 8000 --ws-port 8765 --no-browser
+  Autostart and fixed IP:
+  sudo bash scripts/setup_jetson_appliance.sh 192.168.50.10/24 192.168.137.234/24 192.168.137.1
+
+Laptop + ESP32 over Wi-Fi (Python pipeline only)
+  pip install -r requirements-multiplayer.txt sherpa-onnx==2.0.3
+  XVF_WIFI_SSID=<2.4 GHz SSID> XVF_WIFI_PASSWORD=<pw> python app.py --multiplayer --live
+
+No hardware
+  pip install numpy && python app.py --multiplayer
+
+Tests
+  python -m pytest tests
+  node snake3d/tests/test_snake3d.mjs   (and the other .mjs files)
+
+Rebuild a LiDAR level from a scan (run inside snake3d/)
+  Test map:
+    python3 map/export_level3d.py data/scene_0807_20-40s.pcd --center 2.5 -1.4 \
+        --side 11.2 --yaw-deg 90 --out levels/hall_0807
+  School map (raw scan of 2026-12-02, not included because of size):
+    python3 map/export_level3d.py scene_1202_2001_raw.pcd --center 0 0 --side 10 \
+        --view-voxel 0.003 --show 0.06 1.65 --wall-band 1.2 1.65 --play-h 1.6 \
+        --solid-min-pts 8 --out levels/scene_1202
+  How the scan is recorded and cleaned: snake3d/README.md.

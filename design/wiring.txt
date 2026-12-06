@@ -1,0 +1,38 @@
+Wiring
+======
+
+Microphone array
+  Two Seeed reSpeaker XVF3800 4-mic boards, stacked parallel, 6.0 cm apart,
+  same orientation, USB-C side = 0 deg. Square mic spacing 66.6 mm.
+  Firmware: upper board A = Seeed I2S master 1.0.9 (inthost-lr48-sqr-i2c),
+            lower board B = XMOS I2S slave 3.2.1 (intdev-lr48-sqr-i2c).
+
+XVF3800 -> ESP32 (I2S + I2C)
+  Signal      ESP32     Board A (upper)   Board B (lower)
+  BCLK        GPIO26    output            input
+  LRCK        GPIO25    output            input
+  DATA        GPIO34    output            -
+  DATA        GPIO35    -                 output
+  SDA / SCL   GPIO21 / GPIO22   control   -
+  SDA / SCL   GPIO32 / GPIO33   -         control
+  GND         GND       GND               GND
+
+ESP32 (SPI slave) -> Jetson Orin Nano (SPI master), 40-pin header
+  Signal              ESP32     Jetson pin
+  MOSI                GPIO23    19  SPI1_MOSI
+  MISO                GPIO19    21  SPI1_MISO
+  SCLK                GPIO18    23  SPI1_SCK
+  CS                  GPIO5     24  SPI1_CS0   (/dev/spidev0.0)
+  Handshake (ready)   GPIO27    29  GPIO01 / PQ.05, gpiochip0 line 105
+  GND                 GND       6
+  ESP32 USB (CH340 serial) -> Jetson USB, used to start and configure the ESP32.
+  SPI clock 8 MHz, 1280-byte frames with header and CRC32.
+
+Jetson <-> laptop
+  Ethernet; Jetson 192.168.137.234/24, laptop 192.168.137.1/24.
+
+LiDAR (map recording only)
+  Livox Mid-360 on Ethernet, lidar 192.168.1.140, recording PC 192.168.1.50.
+
+Camera
+  Laptop webcam or any USB webcam, used by the browser.

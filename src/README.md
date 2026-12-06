@@ -11,8 +11,8 @@ EECS 452 项目。两块 XVF3800 四麦板叠成一个 8 麦克风阵列，听�
 | 拍手合作模式、多人桥接的算法与 API | [MULTIPLAYER.md](MULTIPLAYER.md) |
 | ESP32 固件与 I²S 接线 | [firmware/esp32/README.md](firmware/esp32/README.md) |
 | 3D 场景是怎么从 LiDAR 做出来的 | [snake3d/README.md](snake3d/README.md) |
-| 合并多人模式时的旧说明，已过时 | [README-multiplayer-branch.md](README-multiplayer-branch.md) |
-| 最早的接线与校准说明 | [README-original-main.md](README-original-main.md) |
+| 合并多人模式时的旧说明，已过时 | [docs/README-multiplayer-branch.md](docs/README-multiplayer-branch.md) |
+| 最早的接线与校准说明 | [docs/README-original-main.md](docs/README-original-main.md) |
 
 ---
 

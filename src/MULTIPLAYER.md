@@ -9,7 +9,7 @@ the complete unchanged 50-file `snake3d/` subtree from Ryan's `lidar-snake-3d` b
 On the multiplayer branch, `app.py --multiplayer` delegates to the new runner.
 The original calibration page gains a link only when the running server
 advertises multiplayer support. The original root README is archived exactly
-as [README-original-main.md](README-original-main.md). Existing firmware and
+as [docs/README-original-main.md](docs/README-original-main.md). Existing firmware and
 imported level/engine files are reused without edits.
 
 ## Modes
