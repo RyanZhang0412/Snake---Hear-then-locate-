@@ -7,8 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from audio.localize import HOP, RATE
-from audio.tracking import unit_vector
+from algorithms.localization.localize import HOP, RATE
+from algorithms.localization.tracking import unit_vector
 
 MODEL_NAME = "vosk-model-small-en-us-0.15"
 KEYWORD_MODEL_NAME = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
@@ -38,7 +38,7 @@ class SnakeRecognizer:
             if not all(Path(path).is_file() for path in [*paths.values(), keyword_model / "tokens.txt"]):
                 raise ValueError(f"Incomplete keyword model at {keyword_model}")
             self.spotter = KeywordSpotter(**paths, tokens=str(keyword_model / "tokens.txt"), num_threads=1,
-                                          keywords_file=str(Path(__file__).resolve().parents[1] / "config" / "snake_keywords.txt"))
+                                          keywords_file=str(Path(__file__).resolve().parents[2] / "config" / "snake_keywords.txt"))
 
     def matches(self, signal):
         peak = np.max(np.abs(signal))

@@ -16,9 +16,9 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio.localize import Localizer
-from multiplayer.mp_bridge import load_config
-from multiplayer_app import MultiplayerEngine, _ClapTap, multiplayer_handler_for
+from algorithms.localization.localize import Localizer
+from backend.multiplayer.mp_bridge import load_config
+from backend.multiplayer_app import MultiplayerEngine, _ClapTap, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -109,13 +109,13 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(original["multiplayer_url"], "/multiplayer")
         code, document, _ = self.request("/")
         self.assertEqual(code, 200)
-        self.assertEqual(document, (ROOT / "web" / "index.html").read_bytes())
+        self.assertEqual(document, (ROOT / "hardware" / "web" / "index.html").read_bytes())
 
     def test_original_3d_inline_modules_are_allowed_by_exact_hashes(self):
         for path in ("/snake3d/index.html", "/snake3d/hand3d.html"):
             code, document, headers = self.request(path)
             self.assertEqual(code, 200)
-            self.assertEqual(document, (ROOT / path.lstrip("/")).read_bytes())
+            self.assertEqual(document, (ROOT / "frontend" / path[len("/snake3d/"):]).read_bytes())
             policy = headers["Content-Security-Policy"]
             self.assertNotIn("'unsafe-inline'", policy)
             normalized = document.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
@@ -190,11 +190,16 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(self.request("/api/mp/reset", {}, headers=False)[0], 404)
         code, data, headers = self.request("/snake3d/snake3d.js")
         self.assertEqual(code, 200)
-        self.assertEqual(data, (ROOT / "snake3d/snake3d.js").read_bytes())
+        self.assertEqual(data, (ROOT / "frontend/snake3d.js").read_bytes())
         self.assertIn("application/javascript", headers["Content-Type"])
         self.assertIn("nosniff", headers["X-Content-Type-Options"])
-        for path in ("/snake3d/%2e%2e/app.py", "/snake3d/../README.md", "/snake3d/.gitignore"):
+        for path in ("/snake3d/%2e%2e/app.py", "/snake3d/../README.md", "/snake3d/.gitignore",
+                     "/snake3d/levels/%2e%2e/data/scene_0807_20-40s.pcd"):
             self.assertEqual(self.request(path)[0], 404)
+        for level in ("hall_0807", "scene_1202"):
+            code, meta, _ = self.request(f"/snake3d/levels/{level}/level3d.json")
+            self.assertEqual(code, 200)
+            self.assertIn("voxel", meta)
 
 
 if __name__ == "__main__":

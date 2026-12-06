@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from app import Engine, load_calibration
-from audio.localize import Localizer
+from backend.app import Engine, load_calibration
+from algorithms.localization.localize import Localizer
 
 
 class CalibrationPersistenceTests(unittest.TestCase):
@@ -17,7 +17,7 @@ class CalibrationPersistenceTests(unittest.TestCase):
         cls.model = Localizer(Path(__file__).resolve().parents[1] / "config" / "array.json")
 
     def make_live_engine(self, calibration_path):
-        with patch("app.ClapMonitor", side_effect=OSError("disabled in unit test")):
+        with patch("backend.app.ClapMonitor", side_effect=OSError("disabled in unit test")):
             engine = Engine("live", self.model, calibration_path=calibration_path)
         engine.activity.floor = np.zeros(2)
         engine.state["boards"] = [True, True]

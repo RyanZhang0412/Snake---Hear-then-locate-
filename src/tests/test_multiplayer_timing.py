@@ -6,9 +6,9 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from audio.localize import Localizer, RATE
-from multiplayer.mp_bridge import MultiplayerBridge, load_config
-from multiplayer_app import MultiplayerEngine, _ClapTap
+from algorithms.localization.localize import Localizer, RATE
+from backend.multiplayer.mp_bridge import MultiplayerBridge, load_config
+from backend.multiplayer_app import MultiplayerEngine, _ClapTap
 
 
 ROOT = Path(__file__).resolve().parents[1]

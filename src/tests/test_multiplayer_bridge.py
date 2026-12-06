@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio.localize import RATE
-from multiplayer.mp_bridge import MultiplayerBridge, load_config
+from algorithms.localization.localize import RATE
+from backend.multiplayer.mp_bridge import MultiplayerBridge, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 

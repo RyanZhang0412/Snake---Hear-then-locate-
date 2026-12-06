@@ -9,10 +9,10 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from audio.localize import Localizer
-from multiplayer.mp_bridge import MultiplayerBridge, load_config
-from multiplayer.mp_replay import AudioReplay, byte_range, compile_controls, replay_config
-from multiplayer_app import MultiplayerEngine, multiplayer_handler_for
+from algorithms.localization.localize import Localizer
+from backend.multiplayer.mp_bridge import MultiplayerBridge, load_config
+from backend.multiplayer.mp_replay import AudioReplay, byte_range, compile_controls, replay_config
+from backend.multiplayer_app import MultiplayerEngine, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
 

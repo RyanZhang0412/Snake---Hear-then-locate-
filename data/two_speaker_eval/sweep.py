@@ -13,9 +13,9 @@ import os, sys, json, subprocess, itertools, re, importlib.util, numpy as np
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1] / "src"; sys.path.insert(0, str(REPO))
-from audio.localize import Localizer, RATE
-spec = importlib.util.spec_from_file_location("ms", REPO / "native/multi_sim.py"); ms = importlib.util.module_from_spec(spec); spec.loader.exec_module(ms)
-S = HERE; BIN = Path(os.environ.get("XVF_CORE", REPO / "native/build/xvf_core")); RAW = HERE / "mix.raw"
+from algorithms.localization.localize import Localizer, RATE
+spec = importlib.util.spec_from_file_location("ms", REPO / "algorithms/native/multi_sim.py"); ms = importlib.util.module_from_spec(spec); spec.loader.exec_module(ms)
+S = HERE; BIN = Path(os.environ.get("XVF_CORE", REPO / "algorithms/native/build/xvf_core")); RAW = HERE / "mix.raw"
 pos = Localizer(REPO / "config" / "array.json").positions; OFF = .66; HOP = 1024
 w0 = ms.read_wav(S / "wavs/0.wav"); w1 = ms.read_wav(S / "wavs/1.wav")
 CLIPS = [w0[:6 * RATE], w1[:6 * RATE], w1[8 * RATE:14 * RATE]]          # 3 different 6 s utterances

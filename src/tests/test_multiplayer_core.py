@@ -5,8 +5,8 @@ import unittest
 
 import numpy as np
 
-from audio.localize import Localizer, RATE
-from multiplayer.multiplayer_core import FULL_SCALE, RegisteredClapEstimator, combine_vectors, direction_vector
+from algorithms.localization.localize import Localizer, RATE
+from backend.multiplayer.multiplayer_core import FULL_SCALE, RegisteredClapEstimator, combine_vectors, direction_vector
 
 
 ROOT = Path(__file__).resolve().parents[1]

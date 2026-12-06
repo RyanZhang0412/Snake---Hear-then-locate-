@@ -11,8 +11,8 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]          # src/
-BINARY = ROOT / "native" / "build" / "xvf_core"
+ROOT = Path(__file__).resolve().parents[2]          # src/
+BINARY = ROOT / "algorithms" / "native" / "build" / "xvf_core"
 KEYWORD_MODEL = ROOT / "models" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 KEYWORDS = ROOT / "config" / "snake_keywords.txt"
 

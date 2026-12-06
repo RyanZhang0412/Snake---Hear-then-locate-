@@ -8,8 +8,8 @@ from unittest.mock import patch
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio.localize import RATE
-from multiplayer.multiplayer_speech import KeywordRecognizer, KeywordRouter, MultiplayerSpeechTrigger
+from algorithms.localization.localize import RATE
+from backend.multiplayer.multiplayer_speech import KeywordRecognizer, KeywordRouter, MultiplayerSpeechTrigger
 
 
 PLAYERS = [{"id": "p1", "keyword": "Dragon"}, {"id": "p2", "keyword": "Rocket"},
@@ -148,7 +148,7 @@ class SpeechDirectionTests(unittest.TestCase):
     def test_cleaned_and_raw_disagreement_is_rejected(self):
         first = {"player_id": "p1", "keyword": "dragon", "confidence": .9}
         second = {"player_id": "p2", "keyword": "rocket", "confidence": .95}
-        with patch("multiplayer.multiplayer_speech.speech_audio", return_value=(np.ones(10), np.ones(10))), \
+        with patch("backend.multiplayer.multiplayer_speech.speech_audio", return_value=(np.ones(10), np.ones(10))), \
                 patch.object(self.recognizer, "recognize", side_effect=[first, second]):
             self.assertIsNone(self.trigger.recognize(self.audio, {"azimuth": 0, "elevation": 0}, None))
 

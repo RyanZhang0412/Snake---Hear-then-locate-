@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from audio.stream import HEADER, datagram_records
+from hardware.transport.stream import HEADER, datagram_records
 
 
 class WifiFormatTests(unittest.TestCase):

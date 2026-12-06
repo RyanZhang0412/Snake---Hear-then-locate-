@@ -10,11 +10,11 @@ import json, subprocess, sys, tempfile
 from pathlib import Path
 import numpy as np
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from audio.localize import Localizer, RATE, WINDOW
+from algorithms.localization.localize import Localizer, RATE, WINDOW
 
-binary = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "native/build/xvf_core")
+binary = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "algorithms/native/build/xvf_core")
 loc = Localizer(ROOT / "config" / "array.json")
 rng = np.random.default_rng(7)
 bad = 0

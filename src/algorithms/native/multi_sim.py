@@ -13,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio.localize import Localizer  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from algorithms.localization.localize import Localizer  # noqa: E402
 
 RATE = 16000
 
@@ -57,7 +57,7 @@ def main():
                    help="another talker, e.g. c.wav:300,0:1.0 (repeatable)")
     p.add_argument("-o", "--out", default="/tmp/mix.raw")
     a = p.parse_args()
-    positions = Localizer(Path(__file__).resolve().parents[1] / "config" / "array.json").positions
+    positions = Localizer(Path(__file__).resolve().parents[2] / "config" / "array.json").positions
     n = int(a.seconds * RATE)
     rng = np.random.default_rng(0)
     mix = np.zeros((n, 8))

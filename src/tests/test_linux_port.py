@@ -5,7 +5,7 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from audio import stream
+from hardware.transport import stream
 class LinuxPortTests(unittest.TestCase):
     def test_explicit_wifi_credentials_override_os_lookup(self):
         with patch.dict(os.environ, {"XVF_WIFI_SSID": "EnvNet", "XVF_WIFI_PASSWORD": "env-pass"}, clear=False):
@@ -31,7 +31,7 @@ class LinuxPortTests(unittest.TestCase):
         ]
         with patch.dict(os.environ, {"XVF_WIFI_SSID": "", "XVF_WIFI_PASSWORD": ""}, clear=False), \
              patch.object(sys, "platform", "linux"), \
-             patch("audio.stream.subprocess.run", side_effect=responses):
+             patch("hardware.transport.stream.subprocess.run", side_effect=responses):
             self.assertEqual(stream.wifi_credentials(), ("LabWiFi", "secret-psk"))
 
     def test_linux_wired_only_raises_clear_error_without_override(self):
@@ -42,7 +42,7 @@ class LinuxPortTests(unittest.TestCase):
         )
         with patch.dict(os.environ, {"XVF_WIFI_SSID": "", "XVF_WIFI_PASSWORD": ""}, clear=False), \
              patch.object(sys, "platform", "linux"), \
-             patch("audio.stream.subprocess.run", return_value=active_only_eth):
+             patch("hardware.transport.stream.subprocess.run", return_value=active_only_eth):
             with self.assertRaises(RuntimeError) as ctx:
                 stream.wifi_credentials()
             self.assertIn("--wifi-ssid", str(ctx.exception))

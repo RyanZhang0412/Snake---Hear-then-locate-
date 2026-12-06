@@ -16,11 +16,11 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio.acoustic_ws import AcousticFeedServer, WS_GUID, build_acoustic_frame, direction_vector_cw
-from app import Engine, save_calibration
-from audio.localize import Localizer, RATE, WINDOW
-from multiplayer.mp_bridge import load_config
-from multiplayer_app import MultiplayerEngine, multiplayer_handler_for
+from hardware.transport.acoustic_ws import AcousticFeedServer, WS_GUID, build_acoustic_frame, direction_vector_cw
+from backend.app import Engine, save_calibration
+from algorithms.localization.localize import Localizer, RATE, WINDOW
+from backend.multiplayer.mp_bridge import load_config
+from backend.multiplayer_app import MultiplayerEngine, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -233,7 +233,7 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
             self.assertEqual(resp.status, 200)
             body = resp.read()
             policy = resp.headers["Content-Security-Policy"]
-        self.assertEqual(body, (ROOT / "snake3d/game.html").read_bytes())
+        self.assertEqual(body, (ROOT / "frontend/game.html").read_bytes())
         self.assertNotIn("'unsafe-inline'", policy)
         self.assertIn("ws://192.168.137.234:*", policy)
         normalized = body.replace(b"\r\n", b"\n").replace(b"\r", b"\n")

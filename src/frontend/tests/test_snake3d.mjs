@@ -92,7 +92,7 @@ for (let i = 0; i < 30; i++) step(w, 0.05);
 assert.equal(s.pelletsEaten, 1, "eaten from " + Math.abs(s.head[2] - pp[2]).toFixed(2) + " m above / below");
 
 // the real level loads and its start is free
-const dir = new URL("../levels/hall_0807/", import.meta.url).pathname;
+const dir = new URL("../../mapping/levels/hall_0807/", import.meta.url).pathname;
 if (fs.existsSync(dir + "level3d.json")) {
   const meta = JSON.parse(fs.readFileSync(dir + "level3d.json"));
   const L = new Level(meta, new Uint8Array(fs.readFileSync(dir + "voxels.bin")));
@@ -107,8 +107,8 @@ console.log("snake3d tests passed");
 // two snakes: with snakeCollision "die", driving one head into the other's body ends that snake only
 {
   const { readFileSync } = await import("node:fs");
-  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
-  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const meta = JSON.parse(readFileSync(new URL("../../mapping/levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../../mapping/levels/hall_0807/voxels.bin", import.meta.url)));
   const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
   const L = new Level(meta, vox), st = meta.start;
   const w = createWorld(L, { pellets: 0, snakeCollision: "die" });
@@ -125,8 +125,8 @@ console.log("snake3d tests passed");
 // objects are eaten by footprint: flying over an object, at any height, eats it
 {
   const { readFileSync } = await import("node:fs");
-  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
-  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const meta = JSON.parse(readFileSync(new URL("../../mapping/levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../../mapping/levels/hall_0807/voxels.bin", import.meta.url)));
   const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
   const L = new Level(meta, vox);
   // a free voxel high above some object's footprint
@@ -150,8 +150,8 @@ console.log("snake3d tests passed");
 // "eat": a head biting into another snake's body takes the part behind the bite; head to head, the longer one wins
 {
   const { readFileSync } = await import("node:fs");
-  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
-  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const meta = JSON.parse(readFileSync(new URL("../../mapping/levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../../mapping/levels/hall_0807/voxels.bin", import.meta.url)));
   const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
   const L = new Level(meta, vox), st = meta.start;
   const mk = () => {
@@ -182,8 +182,8 @@ console.log("snake3d tests passed");
 // wall "bounce": flying into a wall turns the snake back instead of stopping it, and it does not bite itself
 {
   const { readFileSync } = await import("node:fs");
-  const meta = JSON.parse(readFileSync(new URL("../levels/hall_0807/level3d.json", import.meta.url)));
-  const vox = new Uint8Array(readFileSync(new URL("../levels/hall_0807/voxels.bin", import.meta.url)));
+  const meta = JSON.parse(readFileSync(new URL("../../mapping/levels/hall_0807/level3d.json", import.meta.url)));
+  const vox = new Uint8Array(readFileSync(new URL("../../mapping/levels/hall_0807/voxels.bin", import.meta.url)));
   const { Level, createWorld, addSnake, setTarget, step } = await import("../snake3d.js");
   const L = new Level(meta, vox);
   const w = createWorld(L, { pellets: 0, wall: "bounce" });

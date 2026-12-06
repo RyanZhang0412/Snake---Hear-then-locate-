@@ -13,4 +13,15 @@ URL="http://localhost:$PORT/game.html"
 echo "Acoustic Snake 3D -> $URL      (hand direction bench: http://localhost:$PORT/hand3d.html)"
 echo "Ctrl+C to stop."
 (sleep 1; cmd.exe /c start "" "${URL//&/^&}" >/dev/null 2>&1 || xdg-open "$URL" >/dev/null 2>&1 || open "$URL" 2>/dev/null) &
-exec python3 -m http.server "$PORT" --bind 127.0.0.1
+exec python3 -c '
+import functools, http.server, pathlib, sys
+front = pathlib.Path.cwd()
+levels = (front.parent / "mapping" / "levels").resolve()
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def translate_path(self, path):
+        clean = path.split("?", 1)[0].split("#", 1)[0]
+        if clean.startswith("/levels/"):
+            return str(levels / clean[len("/levels/"):])
+        return super().translate_path(path)
+http.server.ThreadingHTTPServer(("127.0.0.1", int(sys.argv[1])), Handler).serve_forever()
+' "$PORT"

@@ -3,7 +3,7 @@ import struct
 import unittest
 import zlib
 
-from audio import stream
+from hardware.transport import stream
 def make_spi_frame(payload, seq=7):
     prefix = struct.pack("<4sHH", b"XS01", len(payload), seq)
     crc = zlib.crc32(payload, zlib.crc32(prefix)) & 0xffffffff

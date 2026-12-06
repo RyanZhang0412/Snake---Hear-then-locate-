@@ -4,10 +4,10 @@ import unittest
 
 import numpy as np
 
-from app import Engine
-from audio.localize import Localizer, RATE
-from audio.sound_events import ClapMonitor
-from audio.spatial_claps import SpatialClaps
+from backend.app import Engine
+from algorithms.localization.localize import Localizer, RATE
+from algorithms.localization.sound_events import ClapMonitor
+from algorithms.localization.spatial_claps import SpatialClaps
 
 
 class AcceptClaps:
