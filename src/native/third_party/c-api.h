@@ -1771,7 +1771,7 @@ SHERPA_ONNX_API const SherpaOnnxOnlineStream *SherpaOnnxCreateKeywordStream(
  * @code
  * const SherpaOnnxOnlineStream *stream =
  *     SherpaOnnxCreateKeywordStreamWithKeywords(
- *         kws, "y ǎn y uán @演员/zh ī m íng @知名");
+ *         kws, "HH EH L OW @hello/W ER L D @world");
  * @endcode
  *
  * @param spotter A pointer returned by SherpaOnnxCreateKeywordSpotter().
@@ -3036,8 +3036,8 @@ typedef struct SherpaOnnxForcedAlignerConfig {
    * characters/phrases (hanzi-keyed), other languages = their writing
    * units. Multi-word phrases keep their combined readings: a multi-token
    * key writes one " || "-separated phone group per word/character
-   * ("银行 || i n || h a ŋ"); single-token keys need no " || "
-   * ("行 x a ŋ"). Words without a pronunciation are reported as
+   * ("<word> || <phones> || <phones>"); single-token keys need no " || "
+   * ("<word> <phones>"). Words without a pronunciation are reported as
    * out-of-vocabulary and aligned as the model's OOV phone.
    *
    * Word intervals are recovered along the pronunciation path actually

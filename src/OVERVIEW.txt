@@ -85,11 +85,10 @@ Folder layout (run everything from this src/ folder)
   web/                   Array test page served at /: index.html, ui.js,
                          style.css, and sphere.js (the direction sphere, also
                          used by the game).
-  legacy/                Original 2D prototype (snake.html, served at /snake).
   firmware/esp32/        ESP-IDF firmware for the ESP32 (I2S in, SPI/UDP out).
   scripts/               Jetson service setup, microphone restart, zip builder.
   windows/               Windows launchers (*.cmd).
-  docs/                  Message protocol, multiplayer notes, older READMEs.
+  docs/                  WebSocket message protocol, multiplayer notes.
   tests/                 Python unit tests (python -m pytest tests).
   snake3d/tests/         Game logic tests (node snake3d/tests/<file>.mjs).
 

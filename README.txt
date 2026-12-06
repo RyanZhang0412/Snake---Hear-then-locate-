@@ -22,7 +22,7 @@ Contents
     OVERVIEW.txt          what the source files are and how they work together
     USAGE.txt             how to run and play, what each control does
     INSTALL.txt           how to install, build and deploy
-    README.md             detailed deployment guide (Chinese), hardware wiring
+    README.md             quick start, troubleshooting, links to the detailed docs
   data/                   data supporting the report
     two_speaker_eval/     two-simultaneous-speaker evaluation: scripts, raw results, figure
     report_figures/       result figures used in the report and poster

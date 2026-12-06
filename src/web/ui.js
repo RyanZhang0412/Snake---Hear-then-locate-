@@ -1,42 +1,9 @@
 // Front end of index.html: live dual-array localization sphere, calibration and pipeline controls.
 const get = id => document.getElementById(id);
-const languageMenu = get("language");
-const languageKey = "sphere.language";
-const labels = new Map();
-try {
-    if (localStorage.getItem(languageKey) === "zh-CN") languageMenu.value = "zh-CN";
-} catch {}
-
-function displayLabel(element, [en, zh]) {
-    const text = languageMenu.value === "zh-CN" ? zh : en;
+function setLabel(id, text) {
+    const element = get(id);
     if (element.textContent !== text) element.textContent = text;
 }
-
-function setLabel(id, en, zh) {
-    const element = get(id);
-    const pair = [en, zh];
-    labels.set(element, pair);
-    displayLabel(element, pair);
-}
-
-for (const element of document.querySelectorAll("[data-zh]")) {
-    labels.set(element, [element.textContent, element.dataset.zh]);
-}
-const ariaLabels = Array.from(document.querySelectorAll("[data-zh-label]"), element =>
-    [element, element.getAttribute("aria-label"), element.dataset.zhLabel]);
-
-function applyLanguage() {
-    document.documentElement.lang = languageMenu.value;
-    for (const [element, pair] of labels) displayLabel(element, pair);
-    for (const [element, en, zh] of ariaLabels) {
-        element.setAttribute("aria-label", languageMenu.value === "zh-CN" ? zh : en);
-    }
-}
-languageMenu.onchange = () => {
-    applyLanguage();
-    try { localStorage.setItem(languageKey, languageMenu.value); } catch {}
-};
-applyLanguage();
 
 const sphere = new DirectionSphere(get("sphere"));
 let mode, running = false, demoElevation = 36, frame;
@@ -128,7 +95,7 @@ function demoButtons() {
     for (const button of document.querySelectorAll("[data-el]")) {
         button.setAttribute("aria-pressed", String(!running && Number(button.dataset.el) === demoElevation));
     }
-    setLabel("sweep", running ? "Pause orbit demo" : "Play orbit demo", running ? "暂停绕场演示" : "播放绕场演示");
+    setLabel("sweep", running ? "Pause orbit demo" : "Play orbit demo");
     get("sweep").setAttribute("aria-pressed", String(running));
 }
 
@@ -161,9 +128,9 @@ get("calibrate").onclick = async () => {
     get("calibrate").disabled = true;
     try {
         const response = await fetch("/api/calibrate", { method: "POST", headers: { "X-Array-UI": "local" } });
-        if (!response.ok) setLabel("calibration-note", "Calibration could not start. Check that both boards are online and their microphones align vertically.", "校准未启动，请确认两板在线且麦克风位置上下对应。");
+        if (!response.ok) setLabel("calibration-note", "Calibration could not start. Check that both boards are online and their microphones align vertically.");
     } catch {
-        setLabel("calibration-note", "Local service disconnected.", "本机服务已断开。");
+        setLabel("calibration-note", "Local service disconnected.");
     }
 };
 
@@ -176,7 +143,7 @@ for (const version of ["raw", "cleaned"]) {
         try {
             await previewPlayer.play();
         } catch (error) {
-            if (error.name !== "AbortError") setLabel("preview-status", "Click Play on the audio player to start playback.", "试听未启动，请点播放器的播放键。");
+            if (error.name !== "AbortError") setLabel("preview-status", "Click Play on the audio player to start playback.");
         }
     };
 }
@@ -184,7 +151,7 @@ for (const version of ["raw", "cleaned"]) {
 get("capture-preview").onclick = async () => {
     previewLoading = true;
     get("capture-preview").disabled = true;
-    setLabel("preview-status", "Preparing audio…", "正在准备试听…");
+    setLabel("preview-status", "Preparing audio…");
     try {
         const response = await fetch("/api/audio-preview", { method: "POST", headers: { "X-Array-UI": "local" } });
         if (!response.ok) throw new Error("no preview");
@@ -200,13 +167,11 @@ get("capture-preview").onclick = async () => {
         }
         get("preview-controls").hidden = false;
         get("preview-cleaned").disabled = !clip.noise_ready;
-        const missing = clip.missing_ms ? ` · 缺音 ${clip.missing_ms} ms，已补静音` : "";
         const seconds = clip.duration.toFixed(1);
         const gap = clip.missing_ms ? ` (${clip.missing_ms} ms of missing audio filled with silence)` : "";
-        setLabel("preview-status", `Captured ${seconds} seconds${gap}. Both clips use the same playback gain.`,
-            `已抓取 ${seconds} 秒${missing}。两版使用相同试听增益。`);
+        setLabel("preview-status", `Captured ${seconds} seconds${gap}. Both clips use the same playback gain.`);
     } catch {
-        setLabel("preview-status", "Audio capture failed. Check that both boards are receiving audio.", "暂时无法抓取音频，请确认双板正在收音。");
+        setLabel("preview-status", "Audio capture failed. Check that both boards are receiving audio.");
     } finally {
         previewLoading = false;
     }
@@ -227,9 +192,9 @@ for (const field of audioFields) {
                 body: JSON.stringify({ field, value }),
             });
             if (!response.ok) throw new Error("setting rejected");
-            setLabel("audio-settings-note", "Sensitivity adjusts the detection threshold. Gain adjusts the displayed level.", "灵敏度影响检测阈值。增益用于响度显示。");
+            setLabel("audio-settings-note", "Sensitivity adjusts the detection threshold. Gain adjusts the displayed level.");
         } catch {
-            setLabel("audio-settings-note", "Could not apply settings. Try again.", "设置应用失败，请重试。");
+            setLabel("audio-settings-note", "Could not apply settings. Try again.");
         } finally {
             event.target.disabled = false;
             pendingSettings.delete(field);
@@ -242,13 +207,13 @@ function renderTransport(state) {
     const selector = get("transport_format");
     selector.disabled = pendingSettings.has("transport_format") || !state.format_available;
     if (!state.boards.some(Boolean)) {
-        setLabel("transport-note", "Waiting for audio", "等待接收音频");
+        setLabel("transport-note", "Waiting for audio");
     } else if (!state.format_available) {
-        setLabel("transport-note", "Original stream · format switching unavailable", "原始传输 · 设备尚未报告支持切换格式");
+        setLabel("transport-note", "Original stream · format switching unavailable");
     } else if (state.transport_format !== state.format_active) {
-        setLabel("transport-note", "Waiting for the requested format…", "等待所选格式的数据…");
+        setLabel("transport-note", "Waiting for the requested format…");
     } else {
-        setLabel("transport-note", "Selected format is streaming", "正在接收所选格式");
+        setLabel("transport-note", "Selected format is streaming");
     }
     const {format_active: format, wifi_records: received, wifi_missing: missing} = state;
     const now = performance.now();
@@ -264,9 +229,7 @@ function renderTransport(state) {
     }
     const rate = state.wifi_mbps?.toFixed(2);
     const enGaps = gapPercent == null ? "" : ` · ${gapPercent}% sequence gaps (5 s)`;
-    const zhGaps = gapPercent == null ? "" : ` · 近 5 秒序号缺口 ${gapPercent}%`;
-    setLabel("transport-rate", rate ? `Received ${rate} Mbps (IPv4/UDP)${enGaps}` : "",
-        rate ? `实收 ${rate} Mbps（IPv4/UDP）${zhGaps}` : "");
+    setLabel("transport-rate", rate ? `Received ${rate} Mbps (IPv4/UDP)${enGaps}` : "");
 }
 
 function renderSound(state) {
@@ -279,26 +242,24 @@ function renderSound(state) {
         ? Math.round(input - state.noise_floor_dbfs) : null;
     const relative = rise >= 0 ? "+" + rise : String(rise);
     setLabel("level-reference",
-        rise === null ? "" : `Raw ${input.toFixed(1)} dBFS · ${relative} dB relative to background`,
-        rise === null ? "" : `原始 ${input.toFixed(1)} dBFS · 相对背景 ${relative} dB`);
+        rise === null ? "" : `Raw ${input.toFixed(1)} dBFS · ${relative} dB relative to background`);
     const speech = state.trigger_input === "speech";
     const live = speech ? state.speech_active : state.clap_active;
     const clap = {
-        transient: ["Transient detected", "检测到短促声"],
-        possible: ["Possible clap", "疑似拍手"],
-        confirmed: ["Clap detected", "检测到拍手"]
+        transient: ["Transient detected"],
+        possible: ["Possible clap"],
+        confirmed: ["Clap detected"]
     }[state.clap_kind];
     let triggerLabel;
     if (speech) {
-        triggerLabel = live ? ["Snake recognized", "已识别 Snake"] : state.speech_missed
-            ? ["Speech heard, no keyword match", "收到语音片段，未匹配口令"] : ["Listening for Snake", "等待说 Snake"];
+        triggerLabel = live ? ["Snake recognized"] : state.speech_missed
+            ? ["Speech heard, no keyword match"] : ["Listening for Snake"];
     } else {
-        triggerLabel = !state.clap_available ? ["Clap detection unavailable", "拍手检测不可用"]
-            : live && clap ? clap : ["Listening for a clap", "等待拍手"];
+        triggerLabel = !state.clap_available ? ["Clap detection unavailable"]
+            : live && clap ? clap : ["Listening for a clap"];
     }
     const unstable = live && (speech ? !state.speech_direction : state.clap_available && !state.clap_direction_valid);
-    setLabel("clap-status", triggerLabel[0] + (unstable ? " · direction uncertain" : ""),
-        triggerLabel[1] + (unstable ? " · 方向不稳" : ""));
+    setLabel("clap-status", triggerLabel[0] + (unstable ? " · direction uncertain" : ""));
     get("clap-status").classList.toggle("detected", Boolean(live));
     get("clap-count").textContent = (speech ? state.speech_count : state.clap_count) ?? 0;
     get("speech-attempts").hidden = !speech;
@@ -306,8 +267,7 @@ function renderSound(state) {
     get("capture-preview").disabled = previewLoading || !state.preview_ready;
     get("transient-count").textContent = state.transient_count ?? 0;
     get("voice-option").disabled = !state.speech_available;
-    setLabel("voice-option", state.keyword_model ? "Keyword model · Snake" : "Voice · Snake",
-        state.keyword_model ? "关键词模型 · Snake" : "语音 · Snake");
+    setLabel("voice-option", state.keyword_model ? "Keyword model · Snake" : "Voice · Snake");
     for (const field of audioFields) {
         if (pendingSettings.has(field) || state[field] === undefined) continue;
         if (field === "denoise") get(field).checked = state[field];
@@ -315,38 +275,19 @@ function renderSound(state) {
     }
 }
 
-const serviceMessages = {
-    "正在启动双板": "Starting both boards",
-    "双板接收中": "Receiving audio from both boards",
-    "正在等待两块板的数据": "Waiting for data from both boards",
-    "等待 ESP32 音频": "Waiting for ESP32 audio",
-    "等待 ESP32 SPI 音频": "Waiting for ESP32 SPI audio",
-    "ESP32 SPI 音频模式启用失败，请确认已刷入 SPI 固件": "Could not enable ESP32 SPI audio mode. Check that SPI firmware is flashed.",
-    "正在检查 ESP32 和两块麦克风板": "Checking the ESP32 and both microphone boards",
-    "正在连接 Wi-Fi": "Connecting to Wi-Fi",
-    "请接上 ESP32 的 USB，或用 --serial COM14 指定端口": "Connect the ESP32 by USB or specify its port with --serial COM14.",
-    "请接上 ESP32 的 USB，或用 --serial /dev/ttyUSB0 指定端口": "Connect the ESP32 by USB or specify its port with --serial /dev/ttyUSB0.",
-    "ESP32 未读到两块板的预期固件版本，请确认 USB 与 A/B 接线": "The ESP32 could not verify both firmware versions. Check USB and the A/B wiring.",
-    "麦克风路由设置失败": "Microphone routing failed.",
-    "ESP32 未连接到 Windows 当前的 Wi-Fi": "The ESP32 could not join the current Windows Wi-Fi network.",
-    "ESP32 未连接到目标 Wi-Fi，请确认 SSID/密码且为 2.4 GHz 网络": "The ESP32 could not join the target Wi-Fi network. Check the SSID/password and ensure it is 2.4 GHz.",
-    "Linux 主机未连接 Wi-Fi，请通过 --wifi-ssid / --wifi-password 或环境变量 XVF_WIFI_SSID / XVF_WIFI_PASSWORD 提供供 ESP32 连接的 2.4 GHz Wi-Fi": "No active Linux Wi-Fi connection found. Pass --wifi-ssid / --wifi-password or set XVF_WIFI_SSID / XVF_WIFI_PASSWORD (2.4 GHz).",
-    "请通过 --wifi-ssid / --wifi-password 提供供 ESP32 连接的 2.4 GHz Wi-Fi": "Provide a 2.4 GHz Wi-Fi network via --wifi-ssid / --wifi-password.",
-    "I²S 没有持续收帧，请检查 BCLK/LRCK": "I²S frames stopped. Check BCLK and LRCK."
-};
 
 async function refresh() {
     try {
         const response = await fetch("/api/state");
         const state = await response.json();
         get("multiplayer-link").hidden = state.multiplayer_url !== "/multiplayer";
-        setLabel("mode", ...(state.mode === "demo" ? ["Demo mode", "模拟模式"] : ["Live capture", "实机采集"]));
+        setLabel("mode", state.mode === "demo" ? "Demo mode" : "Live capture");
         if (!mode) {
             mode = state.mode;
             get("live-panel").hidden = mode !== "live";
             get("demo-panel").hidden = mode !== "demo";
             const gap = state.gap_cm.toFixed(1) + " cm";
-            setLabel("geometry", "Board spacing " + gap, "设定板间距 " + gap);
+            setLabel("geometry", "Board spacing " + gap);
             if (mode === "demo") {
                 demoButtons();
                 render(staticAzimuth, demoElevation);
@@ -354,31 +295,31 @@ async function refresh() {
             }
         }
         for (const key of ["windows", "skips", "gaps"]) get(key).textContent = state[key];
-        setLabel("status", serviceMessages[state.status] ?? state.status, state.status);
+        setLabel("status", state.status);
         for (const [i, id] of ["board-a", "board-b"].entries()) {
-            setLabel(id, ...(state.boards[i] ? ["Online", "在线"] : ["Offline", "离线"]));
+            setLabel(id, state.boards[i] ? "Online" : "Offline");
         }
         renderSound(state);
         get("calibrate").disabled = !state.boards.every(Boolean) || state.source === "learning" || state.calibration === "sampling";
         const hasSavedOffset = state.offset_samples != null;
-        setLabel("calibrate", ...(state.calibration === "calibrated" || (state.calibration === "retry" && hasSavedOffset)
-            ? ["Recalibrate zero elevation", "重新校准俯仰零点"] : ["Calibrate zero elevation", "校准俯仰零点"]));
+        setLabel("calibrate", state.calibration === "calibrated" || (state.calibration === "retry" && hasSavedOffset)
+            ? "Recalibrate zero elevation" : "Calibrate zero elevation");
         const tracking = {
-            learning: ["Measuring background noise. Keep quiet for one second.", "正在测背景声，请先安静一秒。"],
-            quiet: ["Listening for sound", "等待发声"],
-            uncertain: ["Checking direction. Stay in place and keep making sound.", "正在确认方向，请保持位置继续发声。"],
-            tracking: ["Tracking sound source", "正在跟踪声源。"]
+            learning: ["Measuring background noise. Keep quiet for one second."],
+            quiet: ["Listening for sound"],
+            uncertain: ["Checking direction. Stay in place and keep making sound."],
+            tracking: ["Tracking sound source"]
         }[state.source];
         setLabel("tracking-note", ...(tracking ?? ["", ""]));
         const calibration = {
-            ready: ["Place the sound source halfway between the boards. Click Calibrate and make a steady sound for about 5 seconds.", "让声源位于两板中间高度，点击后持续发声约 5 秒。"],
-            sampling: ["Calibrating. Keep the source at the same height and continue making sound.", "正在校准，请保持声源高度并继续发声。"],
+            ready: ["Place the sound source halfway between the boards. Click Calibrate and make a steady sound for about 5 seconds."],
+            sampling: ["Calibrating. Keep the source at the same height and continue making sound."],
             calibrated: state.calibration_saved && hasSavedOffset
-                ? [`Using last saved calibration (${state.offset_samples} samples). Click Recalibrate anytime if elevation looks off.`, `已沿用上次校准结果（偏移 ${state.offset_samples} 采样点）。如俯仰角有偏差，可随时点击重新校准。`]
-                : ["Calibrated. Make a sound above and below the array to check the elevation sign.", "校准完成。可从上方和下方发声，检查俯仰角正负。"],
+                ? [`Using last saved calibration (${state.offset_samples} samples). Click Recalibrate anytime if elevation looks off.`]
+                : ["Calibrated. Make a sound above and below the array to check the elevation sign."],
             retry: hasSavedOffset
-                ? [`Recalibration did not lock — kept previous calibration (${state.offset_samples} samples). Try again if needed.`, `本次重新校准未锁定，已保留上次校准结果（偏移 ${state.offset_samples} 采样点），需要时可重试。`]
-                : ["Calibration needs a steadier sound. Speak continuously halfway between the boards and try again.", "校准未收到足够稳定的声音。请在中间高度用清楚的连续人声重试。"]
+                ? [`Recalibration did not lock — kept previous calibration (${state.offset_samples} samples). Try again if needed.`]
+                : ["Calibration needs a steadier sound. Speak continuously halfway between the boards and try again."]
         }[state.calibration];
         setLabel("calibration-note", ...(calibration ?? ["", ""]));
         if (state.trigger_input === "speech") {
@@ -391,9 +332,9 @@ async function refresh() {
         render(state.azimuth, state.elevation);
     } catch {
         get("multiplayer-link").hidden = true;
-        setLabel("mode", "Local service disconnected", "本机服务已断开");
+        setLabel("mode", "Local service disconnected");
         get("transport_format").disabled = true;
-        setLabel("transport-note", "Waiting for audio", "等待接收音频");
+        setLabel("transport-note", "Waiting for audio");
         setLabel("transport-rate", "", "");
         get("capture-preview").disabled = true;
         clapCursor = undefined;

@@ -107,9 +107,9 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(original["mode"], "demo")
         self.assertEqual(original["multiplayer_url"], "/multiplayer")
-        code, document, _ = self.request("/snake")
+        code, document, _ = self.request("/")
         self.assertEqual(code, 200)
-        self.assertEqual(document, (ROOT / "legacy" / "snake.html").read_bytes())
+        self.assertEqual(document, (ROOT / "web" / "index.html").read_bytes())
 
     def test_original_3d_inline_modules_are_allowed_by_exact_hashes(self):
         for path in ("/snake3d/index.html", "/snake3d/hand3d.html"):

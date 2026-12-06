@@ -36,13 +36,13 @@ class Localizer:
         side = float(config["mic_square_side_mm"])
         rotation = float(config.get("lower_clockwise_rotation_deg", 0))
         if not (0 < gap <= 15 and 0 < side <= 150 and np.isfinite(rotation)):
-            raise ValueError("请检查 array.json 的板间距、麦克风边长和旋转角")
+            raise ValueError("Check the board spacing, microphone spacing and rotation in array.json")
         self.gap_cm = gap
         self.positions = np.empty((8, 3))
         for board, prefix in enumerate(("upper", "lower")):
             order = config[prefix + "_clockwise_channels"]
             if sorted(order) != [0, 1, 2, 3]:
-                raise ValueError(f"{prefix} 的通道顺序必须包含 0、1、2、3 各一次")
+                raise ValueError(f"{prefix} channel order must contain 0, 1, 2 and 3 once each")
             angles = np.deg2rad(np.arange(45, 360, 90) + (rotation if board else 0))
             xy = np.column_stack((np.cos(angles), np.sin(angles))) * side / (1000 * np.sqrt(2))
             self.positions[4 * board + np.asarray(order), :2] = xy

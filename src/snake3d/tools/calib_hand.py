@@ -3,7 +3,7 @@
 the error per direction for: the classic 2D method, our raw 3D direction, and the calibrated 3D direction.
 
 Record in hand3d.html: hold each direction and its key (1-6) for ~5 s, then Export JSON.
-  python3 tools/calib_hand.py hand_samples_*.json --out docs/slides/cam_calib.png
+  python3 tools/calib_hand.py hand_samples_*.json --out cam_calib.png
 
 Model: d' = normalize(W d + b), fitted by least squares. 'region' uses two (W, b): one for directions towards /
 away from the screen (|d_z| > tau on the measured direction), one for sideways; tau is chosen on training data.
@@ -22,7 +22,7 @@ SHORT = {"forward (screen)": "forward\n(screen)", "back (you)": "back\n(you)", "
 
 ap = argparse.ArgumentParser()
 ap.add_argument("files", nargs="+")
-ap.add_argument("--out", default="docs/slides/cam_calib.png")
+ap.add_argument("--out", default="cam_calib.png")
 ap.add_argument("--min-straight", type=float, default=0.0, help="drop samples with a bent finger")
 ap.add_argument("--test-frac", type=float, default=0.4)
 a = ap.parse_args()

@@ -143,7 +143,7 @@ def linux_wifi_credentials():
             check=True, capture_output=True, text=True, timeout=5,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("无法通过 nmcli 读取当前 Wi-Fi") from exc
+        raise RuntimeError("Could not read the current Wi-Fi with nmcli") from exc
     connection = None
     for line in active.stdout.splitlines():
         parts = line.split(":", 2)
@@ -151,7 +151,7 @@ def linux_wifi_credentials():
             connection = parts[2]
             break
     if not connection:
-        raise RuntimeError("Linux 当前未连接 Wi-Fi")
+        raise RuntimeError("Linux is not connected to Wi-Fi")
     try:
         details = subprocess.run(
             ["nmcli", "-s", "-g", "802-11-wireless.ssid,802-11-wireless-security.psk",
@@ -159,12 +159,12 @@ def linux_wifi_credentials():
             check=True, capture_output=True, text=True, timeout=5,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError("无法读取当前 Wi-Fi 凭据") from exc
+        raise RuntimeError("Could not read the current Wi-Fi credentials") from exc
     lines = details.stdout.splitlines()
     ssid = lines[0].strip() if lines else ""
     key = lines[1] if len(lines) > 1 else ""
     if not ssid:
-        raise RuntimeError("Linux 当前未连接有效 Wi-Fi SSID")
+        raise RuntimeError("Linux is not connected to a valid Wi-Fi SSID")
     return ssid, key
 
 
@@ -182,10 +182,10 @@ def wifi_credentials(ssid=None, password=None):
             return linux_wifi_credentials()
         except RuntimeError as exc:
             raise RuntimeError(
-                "Linux 主机未连接 Wi-Fi，请通过 --wifi-ssid / --wifi-password 或环境变量 "
-                "XVF_WIFI_SSID / XVF_WIFI_PASSWORD 提供供 ESP32 连接的 2.4 GHz Wi-Fi"
+                "No active Linux Wi-Fi connection found. Pass --wifi-ssid / --wifi-password or set "
+                "XVF_WIFI_SSID / XVF_WIFI_PASSWORD (2.4 GHz)."
             ) from exc
-    raise RuntimeError("请通过 --wifi-ssid / --wifi-password 提供供 ESP32 连接的 2.4 GHz Wi-Fi")
+    raise RuntimeError("Provide a 2.4 GHz Wi-Fi network via --wifi-ssid / --wifi-password.")
 
 
 def prepare_esp(port, status, cancelled, wifi_ssid=None, wifi_password=None):
@@ -197,9 +197,9 @@ def prepare_esp(port, status, cancelled, wifi_ssid=None, wifi_password=None):
         ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x1a86, 0x7523)]
         if len(ports) != 1:
             hint = "--serial COM14" if sys.platform == "win32" else "--serial /dev/ttyUSB0"
-            raise RuntimeError(f"请接上 ESP32 的 USB，或用 {hint} 指定端口")
+            raise RuntimeError(f"Connect the ESP32 by USB or specify its port with {hint}.")
         port = ports[0]
-    status("正在检查 ESP32 和两块麦克风板")
+    status("Checking the ESP32 and both microphone boards")
     link = serial.Serial(port=None, baudrate=115200, timeout=.1)
     link.port, link.dtr, link.rts = port, False, False
     link.open()
@@ -223,11 +223,11 @@ def prepare_esp(port, status, cancelled, wifi_ssid=None, wifi_password=None):
         link.reset_input_buffer()
         diagnostic = command("DIAG", 1.3)
         if any(x not in diagnostic for x in ("Board 0 firmware 1.0.9", "Board 1 firmware 3.2.1")):
-            raise RuntimeError("ESP32 未读到两块板的预期固件版本，请确认 USB 与 A/B 接线")
+            raise RuntimeError("The ESP32 could not verify both firmware versions. Check USB and the A/B wiring.")
         control = command("CONTROL", 2)
         if not all(f"CONTROL board {i} result: ESP_OK" in control for i in range(2)):
-            raise RuntimeError("麦克风路由设置失败")
-        status("正在连接 Wi-Fi")
+            raise RuntimeError("Microphone routing failed.")
+        status("Connecting to Wi-Fi")
         ssid, key = wifi_credentials(wifi_ssid, wifi_password)
         try:
             encoded_key = key.encode().hex() if key else "-"
@@ -236,12 +236,12 @@ def prepare_esp(port, status, cancelled, wifi_ssid=None, wifi_password=None):
             del ssid, key
         match = re.search(r"Station IP: ([0-9.]+)", wifi)
         if match is None:
-            raise RuntimeError("ESP32 未连接到目标 Wi-Fi，请确认 SSID/密码且为 2.4 GHz 网络")
+            raise RuntimeError("The ESP32 could not join the target Wi-Fi network. Check the SSID/password and ensure it is 2.4 GHz.")
         start = command("START", 1.5)
         state = command("STATUS", .5)
         counts = [int(v) for v in re.findall(r"Board [01] frames=(\d+)", state)]
         if "START result: ESP_OK" not in start or len(counts) != 2 or min(counts) < 10000:
-            raise RuntimeError("I²S 没有持续收帧，请检查 BCLK/LRCK")
+            raise RuntimeError("I²S frames stopped. Check BCLK and LRCK.")
         return link, match[1]
     except BaseException:
         link.close()
@@ -344,7 +344,7 @@ def _open_esp_serial(port):
         ports = [p.device for p in list_ports.comports() if (p.vid, p.pid) == (0x1a86, 0x7523)]
         if len(ports) != 1:
             hint = "--serial COM14" if sys.platform == "win32" else "--serial /dev/ttyUSB0"
-            raise RuntimeError(f"请接上 ESP32 的 USB，或用 {hint} 指定端口")
+            raise RuntimeError(f"Connect the ESP32 by USB or specify its port with {hint}.")
         port = ports[0]
     link = serial.Serial(port=None, baudrate=115200, timeout=.1)
     link.port, link.dtr, link.rts = port, False, False
@@ -354,7 +354,7 @@ def _open_esp_serial(port):
 
 def prepare_esp_spi(port, status, cancelled, compact=True):
     """Initialize both XVF3800 boards and enable SPI Slave audio without Wi-Fi."""
-    status("正在检查 ESP32 和两块麦克风板")
+    status("Checking the ESP32 and both microphone boards")
     link = _open_esp_serial(port)
 
     def command(line, seconds):
@@ -376,15 +376,15 @@ def prepare_esp_spi(port, status, cancelled, compact=True):
         link.reset_input_buffer()
         diagnostic = command("DIAG", 1.3)
         if any(x not in diagnostic for x in ("Board 0 firmware 1.0.9", "Board 1 firmware 3.2.1")):
-            raise RuntimeError("ESP32 未读到两块板的预期固件版本，请确认 USB 与 A/B 接线")
+            raise RuntimeError("The ESP32 could not verify both firmware versions. Check USB and the A/B wiring.")
         control = command("CONTROL", 2)
         if not all(f"CONTROL board {i} result: ESP_OK" in control for i in range(2)):
-            raise RuntimeError("麦克风路由设置失败")
+            raise RuntimeError("Microphone routing failed.")
         start = command("START", 1.5)
         state = command("STATUS", .5)
         counts = [int(v) for v in re.findall(r"Board [01] frames=(\d+)", state)]
         if "START result: ESP_OK" not in start or len(counts) != 2 or min(counts) < 10000:
-            raise RuntimeError("I²S 没有持续收帧，请检查 BCLK/LRCK")
+            raise RuntimeError("I²S frames stopped. Check BCLK and LRCK.")
         return link
     except BaseException:
         link.close()

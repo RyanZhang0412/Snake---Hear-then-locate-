@@ -144,7 +144,7 @@ class Engine:
         self.state = {
             "mode": mode, "azimuth": None, "elevation": None, "score": None, "candidates": [],
             "boards": [False, False], "gaps": 0, "skips": 0, "windows": 0,
-            "gap_cm": model.gap_cm, "status": "正在启动双板",
+            "gap_cm": model.gap_cm, "status": "Starting both boards",
             "calibration": "calibrated" if saved_offset is not None else "ready",
             "offset_samples": round(saved_offset, 3) if saved_offset is not None else None,
             "calibration_saved": saved_offset is not None,
@@ -603,7 +603,7 @@ class Engine:
                     event="speech")
 
     def signal_status(self, boards, gaps, skips, transport):
-        status = "双板接收中" if all(boards) else "正在等待两块板的数据"
+        status = "Receiving audio from both boards" if all(boards) else "Waiting for data from both boards"
         self.update(boards=boards, gaps=gaps, skips=skips, status=status, **transport)
 
     def reset_reference(self):
@@ -902,7 +902,7 @@ class Engine:
                     args.serial, lambda status: self.update(status=status), self.capture_stop,
                     compact=self.state["transport_format"] == "pcm16",
                 )
-                self.update(status="等待 ESP32 SPI 音频")
+                self.update(status="Waiting for ESP32 SPI audio")
                 receive_spi(
                     link, self.capture_stop, self.on_window, self.signal_status, self.reset_reference,
                     lambda: self.state["transport_format"],
@@ -920,7 +920,7 @@ class Engine:
                     wifi_ssid=getattr(args, "wifi_ssid", None),
                     wifi_password=getattr(args, "wifi_password", None),
                 )
-            self.update(status="等待 ESP32 音频")
+            self.update(status="Waiting for ESP32 audio")
             receive(host, self.capture_stop, self.on_window, self.signal_status, self.reset_reference,
                     lambda: self.state["transport_format"])
         except InterruptedError:
@@ -940,9 +940,6 @@ def handler_for(engine):
     class Handler(BaseHTTPRequestHandler):
         files = {
             "/": ("web/index.html", "text/html; charset=utf-8"),
-            "/snake": ("legacy/snake.html", "text/html; charset=utf-8"),
-            "/snake.js": ("legacy/snake.js", "application/javascript; charset=utf-8"),
-            "/game_rules.mjs": ("legacy/game_rules.mjs", "application/javascript; charset=utf-8"),
             "/style.css": ("web/style.css", "text/css; charset=utf-8"),
             "/sphere.js": ("web/sphere.js", "application/javascript; charset=utf-8"),
             "/ui.js": ("web/ui.js", "application/javascript; charset=utf-8"),

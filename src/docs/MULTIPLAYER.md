@@ -8,9 +8,8 @@ the complete unchanged 50-file `snake3d/` subtree from Ryan's `lidar-snake-3d` b
 
 On the multiplayer branch, `app.py --multiplayer` delegates to the new runner.
 The original calibration page gains a link only when the running server
-advertises multiplayer support. The original root README is archived exactly
-as [docs/README-original-main.md](README-original-main.md). Existing firmware and
-imported level/engine files are reused without edits.
+advertises multiplayer support. Existing firmware and imported level/engine
+files are reused without edits.
 
 ## Modes
 
@@ -28,7 +27,7 @@ identity after the player moves. Snakes share food and pellets and pass through
 other players' snakes. Original self-collision remains enabled. Highest score
 wins when the room's food-object completion condition is reached; ties are shown.
 
-## Quick start / 快速启动
+## Quick start
 
 Run from the repository root with Python 3.10 or newer:
 
@@ -59,7 +58,7 @@ Demo controls pass through the same bridge, vector rules, event endpoint and
 game control code as live input. They bypass sound classification and spatial
 estimation; a successful demo is not a microphone separation measurement.
 
-## Optional recorded-audio replay / 录音回放
+## Optional recorded-audio replay
 
 Use a mono/stereo recording to test how recorded transient strength changes the
 shared snake's speed. This is a Cooperative input/testing option, not a third
@@ -109,7 +108,7 @@ not part of the source-code update. The file replay tests the input-to-control
 and game path; the eight-channel array, source separation and measured direction
 still require synchronized hardware recordings or a live test.
 
-## Live input / 实物运行
+## Live input
 
 ~~~bash
 python -m pip install -r requirements-multiplayer.txt
@@ -252,7 +251,7 @@ rosters. Use --config to select a file.
 
 The exact 26-file extension list, modified original files, function-level
 changes, and imported `snake3d/` provenance are in
-[README.md](../README.md#7-file-and-code-change-map). The table below is a compact
+[OVERVIEW.txt](../OVERVIEW.txt). The table below is a compact
 reference by responsibility.
 
 | New files | Purpose |

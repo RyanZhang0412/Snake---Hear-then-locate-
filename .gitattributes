@@ -8,4 +8,3 @@
 .gitattributes export-ignore
 # too large for the 25 MB submission zip; still on GitHub
 src/snake3d/data/*.pcd export-ignore
-src/snake3d/docs/slides/** export-ignore
