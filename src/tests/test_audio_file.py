@@ -9,7 +9,7 @@ import wave
 
 import numpy as np
 
-from mp_audio_file import build_replay_plan, decode_audio, detect_transients, write_pcm16_wav
+from multiplayer.mp_audio_file import build_replay_plan, decode_audio, detect_transients, write_pcm16_wav
 
 
 RATE = 16000
@@ -55,7 +55,7 @@ class DecodeTests(unittest.TestCase):
                 integers = np.array([[-scale, scale - 1], [-scale // 2, scale // 4], [0, -1]])
                 path = self.root / f"pcm{width}.wav"
                 raw_wav(path, integers, width)
-                with patch("mp_audio_file.shutil.which", return_value=None):
+                with patch("multiplayer.mp_audio_file.shutil.which", return_value=None):
                     audio, metadata = decode_audio(path)
                 np.testing.assert_allclose(audio, integers / scale, atol=1e-15)
                 self.assertEqual(metadata["frames"], 3)
@@ -70,7 +70,7 @@ class DecodeTests(unittest.TestCase):
                                  .3 * np.sin(2 * np.pi * 12000 * t)))
         path = self.root / "48k.wav"
         raw_wav(path, np.rint(audio * 32768), 2, source_rate)
-        with patch("mp_audio_file.shutil.which", return_value=None):
+        with patch("multiplayer.mp_audio_file.shutil.which", return_value=None):
             decoded, metadata = decode_audio(path)
         self.assertEqual(decoded.shape, (3200, 2))
         self.assertEqual(metadata["source_sample_rate"], source_rate)
@@ -86,8 +86,8 @@ class DecodeTests(unittest.TestCase):
                  "format": {"duration": "0.1"}}
         calls = [SimpleNamespace(returncode=0, stdout=json.dumps(probe).encode()),
                  SimpleNamespace(returncode=0, stdout=original.tobytes())]
-        with patch("mp_audio_file.shutil.which", return_value="mock-decoder"), \
-                patch("mp_audio_file.subprocess.run", side_effect=calls):
+        with patch("multiplayer.mp_audio_file.shutil.which", return_value="mock-decoder"), \
+                patch("multiplayer.mp_audio_file.subprocess.run", side_effect=calls):
             audio, metadata = decode_audio(path)
         self.assertTrue(metadata["globally_scaled"])
         self.assertAlmostEqual(metadata["global_gain"], 1 / float(original.max()))

@@ -9,9 +9,9 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from localize import Localizer
-from mp_bridge import MultiplayerBridge, load_config
-from mp_replay import AudioReplay, byte_range, compile_controls, replay_config
+from audio.localize import Localizer
+from multiplayer.mp_bridge import MultiplayerBridge, load_config
+from multiplayer.mp_replay import AudioReplay, byte_range, compile_controls, replay_config
 from multiplayer_app import MultiplayerEngine, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,7 +37,7 @@ def plan():
 
 class ReplayRulesTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config(ROOT / "multiplayer_config.json")
+        self.config = load_config(ROOT / "config" / "multiplayer_config.json")
         self.plan = plan()
         self.clock = Clock()
         self.bridge = MultiplayerBridge(replay_config(self.config, self.plan), clock=self.clock)
@@ -122,9 +122,9 @@ class ReplayHTTPTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.audio = Path(self.temp.name) / "clip.wav"
         self.audio.write_bytes(bytes(range(128)))
-        self.config = load_config(ROOT / "multiplayer_config.json")
+        self.config = load_config(ROOT / "config" / "multiplayer_config.json")
         self.plan = plan()
-        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "array.json"),
+        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "config" / "array.json"),
                                         replay_config(self.config, self.plan))
         self.clock = Clock()
         self.engine.replay = AudioReplay(

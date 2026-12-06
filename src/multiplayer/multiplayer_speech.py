@@ -15,8 +15,8 @@ import re
 
 import numpy as np
 
-from localize import RATE
-from speech_events import SpeechTrigger, speech_audio
+from audio.localize import RATE
+from audio.speech_events import SpeechTrigger, speech_audio
 
 
 def _phrase(value):

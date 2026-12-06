@@ -12,10 +12,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from localize import Localizer, RATE, WINDOW
+from audio.localize import Localizer, RATE, WINDOW
 
 binary = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "native/build/xvf_core")
-loc = Localizer(ROOT / "array.json")
+loc = Localizer(ROOT / "config" / "array.json")
 rng = np.random.default_rng(7)
 bad = 0
 CASES = [(30, 15, 0.), (135, -20, 0.), (250, 40, 0.), (330, 5, 0.), (90, 0, 0.),
@@ -36,7 +36,7 @@ for az, el, board_delay in CASES:
     py_u, py_c = loc.direction(corr, 0., None), loc.direction(corr, 0., 0.)
     with tempfile.NamedTemporaryFile(suffix=".bin") as f:
         f.write(audio.astype("<i4").tobytes()); f.flush()
-        out = json.loads(subprocess.run([binary, "--selftest", f.name, "--array", str(ROOT / "array.json"), "--offset", "0"],
+        out = json.loads(subprocess.run([binary, "--selftest", f.name, "--array", str(ROOT / "config" / "array.json"), "--offset", "0"],
                                         capture_output=True, text=True, check=True).stdout)
     c_u, c_c = out["uncal"], out["cal"]
     py_ref, c_ref = loc.reference_offset(corr, 0.), out.get("ref")

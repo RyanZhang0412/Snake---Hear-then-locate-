@@ -16,15 +16,15 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
-from acoustic_ws import normalize_player_id, player_number, resolve_mode
+from audio.acoustic_ws import normalize_player_id, player_number, resolve_mode
 from app import Engine, ROOT, handler_for, start_acoustic_feed
-from localize import Localizer
-from mp_bridge import MultiplayerBridge, load_config
-from multiplayer_core import RegisteredClapEstimator
-from multiplayer_speech import KeywordRecognizer, MultiplayerSpeechTrigger
-from sound_events import MODEL_TAIL
-from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME
-from tracking import SoundActivity
+from audio.localize import Localizer
+from multiplayer.mp_bridge import MultiplayerBridge, load_config
+from multiplayer.multiplayer_core import RegisteredClapEstimator
+from multiplayer.multiplayer_speech import KeywordRecognizer, MultiplayerSpeechTrigger
+from audio.sound_events import MODEL_TAIL
+from audio.speech_events import KEYWORD_MODEL_NAME, MODEL_NAME
+from audio.tracking import SoundActivity
 
 
 class _ClapTap:
@@ -411,7 +411,7 @@ def multiplayer_handler_for(engine):
                 if engine.replay is None:
                     self.send_error(404)
                     return
-                from mp_replay import byte_range
+                from multiplayer.mp_replay import byte_range
                 path = engine.replay.audio_path
                 size = path.stat().st_size
                 requested = self.headers.get("Range")
@@ -567,9 +567,9 @@ def main(argv=None):
     parser.add_argument("--spi-handshake-line", type=int, default=105, help="GPIO line offset for SPI data-ready handshake (Pin 29 = PQ.05 = 105)")
     parser.add_argument("--wifi-ssid", help="2.4 GHz Wi-Fi SSID for ESP32 (or set XVF_WIFI_SSID)")
     parser.add_argument("--wifi-password", help="2.4 GHz Wi-Fi password for ESP32 (or set XVF_WIFI_PASSWORD)")
-    parser.add_argument("--array", type=Path, default=ROOT / "array.json")
+    parser.add_argument("--array", type=Path, default=ROOT / "config" / "array.json")
     parser.add_argument("--calibration", type=Path, help="saved zero-elevation calibration file; defaults to calibration.json beside --array")
-    parser.add_argument("--config", type=Path, default=ROOT / "multiplayer_config.json")
+    parser.add_argument("--config", type=Path, default=ROOT / "config" / "multiplayer_config.json")
     parser.add_argument("--mode", choices=("cooperative", "competitive"))
     parser.add_argument("--speech-model", type=Path)
     parser.add_argument("--keyword-model", type=Path, help="local English sherpa-onnx GigaSpeech keyword model directory")
@@ -596,8 +596,8 @@ def main(argv=None):
         model = Localizer(args.array)
         plan = None
         if args.audio_file:
-            from mp_audio_file import build_replay_plan
-            from mp_replay import replay_config
+            from multiplayer.mp_audio_file import build_replay_plan
+            from multiplayer.mp_replay import replay_config
             plan = build_replay_plan(args.audio_file, azimuth=args.replay_azimuth,
                                      elevation=args.replay_elevation,
                                      reference_rms=args.replay_reference_rms)
@@ -613,7 +613,7 @@ def main(argv=None):
         "live" if args.live else "demo", model, config, speech_model,
         keyword_model=keyword_model, calibration_path=calibration_path)
     if plan is not None:
-        from mp_replay import AudioReplay, compile_controls
+        from multiplayer.mp_replay import AudioReplay, compile_controls
         engine.replay = AudioReplay(engine.mp, plan, compile_controls(plan, config), args.audio_file)
     try:
         server = ThreadingHTTPServer((args.bind, args.port), multiplayer_handler_for(engine))

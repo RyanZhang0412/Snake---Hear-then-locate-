@@ -8,13 +8,13 @@ from unittest.mock import patch
 import numpy as np
 
 from app import Engine, load_calibration
-from localize import Localizer
+from audio.localize import Localizer
 
 
 class CalibrationPersistenceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.model = Localizer(Path(__file__).resolve().parents[1] / "array.json")
+        cls.model = Localizer(Path(__file__).resolve().parents[1] / "config" / "array.json")
 
     def make_live_engine(self, calibration_path):
         with patch("app.ClapMonitor", side_effect=OSError("disabled in unit test")):

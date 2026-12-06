@@ -11,13 +11,13 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]          # src/
 BINARY = ROOT / "native" / "build" / "xvf_core"
 KEYWORD_MODEL = ROOT / "models" / "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
-KEYWORDS = ROOT / "snake_keywords.txt"
+KEYWORDS = ROOT / "config" / "snake_keywords.txt"
 
 
-def spotter_words(config=ROOT / "multiplayer_config.json"):
+def spotter_words(config=ROOT / "config" / "multiplayer_config.json"):
     """solo uses "snake"; the Duel roster keywords (multiplayer_config.json) ride on the same recognizer."""
     words = ["snake"]
     try:
@@ -46,7 +46,7 @@ class NativeRunner:
         port = self.sock.getsockname()[1]
         args = [str(BINARY), "--udp", str(port), "--spi-device", spi_device, "--speed", str(int(spi_speed)),
                 "--gpiochip", gpiochip, "--line", str(int(handshake_line)), "--hop", str(int(hop)),
-                "--array", str(array or ROOT / "array.json")]
+                "--array", str(array or ROOT / "config" / "array.json")]
         if serial:
             args += ["--serial", serial]
         if offset is not None:

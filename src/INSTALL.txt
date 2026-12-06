@@ -1,11 +1,11 @@
 Acoustic Snake: installation
 ============================
 The full step-by-step guide with wiring tables is README.md (Chinese).
-Summary:
+Summary (all commands run inside this src/ folder):
 
 Hardware (see ../design/)
   - 2x Seeed reSpeaker XVF3800 boards stacked 6.0 cm apart, USB-C facing the
-    players; geometry in array.json.
+    players; geometry in config/array.json.
   - ESP32: I2S from both boards (BCLK GPIO26, LRCK GPIO25, DATA GPIO34/35).
   - ESP32 -> Jetson SPI: GPIO23->pin 19 MOSI, GPIO19->pin 21 MISO,
     GPIO18->pin 23 SCLK, GPIO5->pin 24 CS0, GPIO27->pin 29 handshake, GND->pin 6.
@@ -28,7 +28,7 @@ Models (not included, put under src/models/)
       https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2
 
 C++ pipeline
-  cd native
+  cd native                                 (venv in src/.venv)
   cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
         -DSHERPA_LIB_DIR=<venv>/lib/python3.10/site-packages/sherpa_onnx/lib \
         -DVOSK_LIB_DIR=<venv>/lib/python3.10/site-packages/vosk

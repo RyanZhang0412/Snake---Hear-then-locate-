@@ -1,8 +1,8 @@
 """Estimate up to four directions and received levels in a shared transient."""
 import numpy as np
 
-from localize import RATE
-from sound_events import matching_impulse
+from audio.localize import RATE
+from audio.sound_events import matching_impulse
 
 MAX_PLAYERS = 4
 MIN_SEPARATION = np.cos(np.deg2rad(34.))

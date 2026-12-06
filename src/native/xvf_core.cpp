@@ -1137,7 +1137,7 @@ struct SpotWorker {
 
 // ------------------------------------------------------------------ main loop
 struct Args {
-  std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "array.json", kws, keywords;
+  std::string spidev = "/dev/spidev0.0", chip = "/dev/gpiochip0", serial = "/dev/ttyUSB0", array = "config/array.json", kws, keywords;
   std::string engine = "vosk", voskModel; std::vector<std::string> words{"snake"};
   int line = 105, udp = 47811; uint32_t speed = 8000000; double kwsGainMax = 300; std::optional<double> offset; bool denoise = true; std::string selftest, multitest, fixed, cleantest; bool multi = false; int beamEvery = 8;
 };

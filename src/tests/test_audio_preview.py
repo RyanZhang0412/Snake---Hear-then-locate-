@@ -7,9 +7,9 @@ import wave
 
 import numpy as np
 
-from localize import RATE, WINDOW
-from mic_preview import RecentAudio, preview_pair
-from speech_events import SpeechTrigger
+from audio.localize import RATE, WINDOW
+from audio.mic_preview import RecentAudio, preview_pair
+from audio.speech_events import SpeechTrigger
 
 
 class AudioPreviewTests(unittest.TestCase):

@@ -5,7 +5,7 @@ import zipfile
 
 import numpy as np
 
-from localize import RATE
+from audio.localize import RATE
 
 FULL_SCALE = 2 ** 31
 BLOCK = 64

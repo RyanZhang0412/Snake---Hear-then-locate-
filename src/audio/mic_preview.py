@@ -6,8 +6,8 @@ import wave
 
 import numpy as np
 
-from localize import RATE
-from speech_events import speech_audio
+from audio.localize import RATE
+from audio.speech_events import speech_audio
 
 PREVIEW_SAMPLES = 4 * RATE
 

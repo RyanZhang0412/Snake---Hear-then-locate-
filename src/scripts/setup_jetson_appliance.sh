@@ -9,6 +9,8 @@ GATEWAY_IP="${3:-192.168.137.1}"
 IFACE="${JETSON_ETH_IFACE:-enP8p1s0}"
 REPO_DIR="${JETSON_REPO_DIR:-/home/jetson/projects/Snake---Hear-then-locate-}"
 SERVICE_USER="${JETSON_USER:-jetson}"
+# the code lives in src/ of the repository (older checkouts had it at the top level)
+APP_DIR="${REPO_DIR}/src"; [[ -f "${APP_DIR}/app.py" ]] || APP_DIR="${REPO_DIR}"
 
 if [[ "${EUID}" -ne 0 ]]; then
   echo "Run with sudo: sudo bash $0" >&2
@@ -58,8 +60,8 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=${SERVICE_USER}
-WorkingDirectory=${REPO_DIR}
-ExecStart=${REPO_DIR}/.venv/bin/python ${REPO_DIR}/app.py --multiplayer --live --spi --bind 0.0.0.0 --port 8000 --ws-port 8765 --no-browser
+WorkingDirectory=${APP_DIR}
+ExecStart=${APP_DIR}/.venv/bin/python ${APP_DIR}/app.py --multiplayer --live --spi --bind 0.0.0.0 --port 8000 --ws-port 8765 --no-browser
 Restart=always
 RestartSec=3
 StandardOutput=journal

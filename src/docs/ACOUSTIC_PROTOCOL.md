@@ -111,7 +111,7 @@ When quiet or uncertain, `azimuth_cw_deg` and `dir` are omitted while `level`, `
 ```
 
 ### C. `competitive` mode (keyword-owned 2–4 player snakes)
-Default keywords (`multiplayer_config.json`): P1 = `snake`, P2 = `rocket`, P3 = `banana`, P4 = `tiger`.
+Default keywords (`config/multiplayer_config.json`): P1 = `snake`, P2 = `rocket`, P3 = `banana`, P4 = `tiger`.
 - Continuous background windows omit steering fields so P2's voice never steers P1.
 - Verified keyword hits emit directly with `"player": 1 | 2 | ...`:
 ```json

@@ -5,7 +5,7 @@ switching the pipeline stops the Python capture thread (freeing the serial port,
 GPIO), starts `xvf_core`, and relays its output into the same WebSocket, so the game and the calibration page work
 unchanged.
 
-| Stage | Python (`stream.py`, `localize.py`, `tracking.py`, `speech_events.py`) | C++ (`xvf_core.cpp`) |
+| Stage | Python (`audio/stream.py`, `audio/localize.py`, `audio/tracking.py`, `audio/speech_events.py`) | C++ (`xvf_core.cpp`) |
 | --- | --- | --- |
 | ESP32 start | serial DIAG / CONTROL / START, `SPIAUDIO 16` | same commands over termios |
 | SPI receive | spidev + libgpiod, Python thread | spidev ioctl + GPIO chardev events, native thread |
@@ -95,7 +95,7 @@ equal and the regularization leaves the mixture in both outputs. Talkers closer 
 
 The elevation depends on the boards' relative delay. With the source at the middle plane between the boards,
 vertically matched mics are equidistant, so their GCC peak is that delay (`reference_offset`, same as
-localize.py; parity_check.py compares both). On stdin `calibrate`, xvf_core sends a `{"t":"vote","offset":x}` per
+audio/localize.py; parity_check.py compares both). On stdin `calibrate`, xvf_core sends a `{"t":"vote","offset":x}` per
 usable window for 5 s. The engine keeps the same median/support rule as the Python path, saves calibration.json,
 and sends the new `offset` back. The game's sphere panel has the button. A fresh calibration can be undone for a
 minute (`{"type":"calibrate_undo"}`), because one done without a source at board height silently ruins elevation.

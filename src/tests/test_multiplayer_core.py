@@ -5,8 +5,8 @@ import unittest
 
 import numpy as np
 
-from localize import Localizer, RATE
-from multiplayer_core import FULL_SCALE, RegisteredClapEstimator, combine_vectors, direction_vector
+from audio.localize import Localizer, RATE
+from multiplayer.multiplayer_core import FULL_SCALE, RegisteredClapEstimator, combine_vectors, direction_vector
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -108,7 +108,7 @@ class VectorRules(unittest.TestCase):
 class RegisteredClapFit(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.positions = Localizer(ROOT / "array.json").positions
+        cls.positions = Localizer(ROOT / "config" / "array.json").positions
         cls.estimator = RegisteredClapEstimator(cls.positions)
         cls.players = roster()
 

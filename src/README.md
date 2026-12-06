@@ -2,13 +2,13 @@
 
 EECS 452 项目。两块 XVF3800 四麦板叠成一个 8 麦克风阵列，听出**谁在哪个方向说了什么**，用声音控制一个 LiDAR 扫描出来的 3D 房间里的贪吃蛇。
 
-这份 README 是**从零部署到另一台机器**的完整说明，对应 `native-pipeline` 分支。更细的内容分别在：
+这份 README 是**从零部署到另一台机器**的完整说明，对应 `main` 分支。代码都在仓库的 `src/` 目录里，下面所有命令都在 `src/` 里执行。更细的内容分别在：
 
 | 想看什么 | 文件 |
 | --- | --- |
 | C++ 链路、两人分离、校准投票的实现细节 | [native/README.md](native/README.md) |
-| 游戏 WebSocket 消息格式 | [ACOUSTIC_PROTOCOL.md](ACOUSTIC_PROTOCOL.md) |
-| 拍手合作模式、多人桥接的算法与 API | [MULTIPLAYER.md](MULTIPLAYER.md) |
+| 游戏 WebSocket 消息格式 | [docs/ACOUSTIC_PROTOCOL.md](docs/ACOUSTIC_PROTOCOL.md) |
+| 拍手合作模式、多人桥接的算法与 API | [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) |
 | ESP32 固件与 I²S 接线 | [firmware/esp32/README.md](firmware/esp32/README.md) |
 | 3D 场景是怎么从 LiDAR 做出来的 | [snake3d/README.md](snake3d/README.md) |
 | 合并多人模式时的旧说明，已过时 | [docs/README-multiplayer-branch.md](docs/README-multiplayer-branch.md) |
@@ -23,7 +23,7 @@ EECS 452 项目。两块 XVF3800 四麦板叠成一个 8 麦克风阵列，听�
    (8 路麦克风, 16 kHz)        │                                 │
                                └──USB 串口: 启动/配置─────────────┤
                                                                  │  app.py: HTTP :8000 + WebSocket :8765
-                                                                 │  ├─ Python 链路: stream.py → localize.py → speech_events.py
+                                                                 │  ├─ Python 链路: audio/stream.py → audio/localize.py → audio/speech_events.py
                                                                  │  └─ C++ 链路:   native/xvf_core (定位 + 两人分离 + Vosk)
                                                                  ▼
                                              浏览器: http://<jetson>:8000/snake3d/game.html
@@ -51,7 +51,7 @@ EECS 452 项目。两块 XVF3800 四麦板叠成一个 8 麦克风阵列，听�
 ### 3.1 麦克风阵列
 
 - 两块 Seeed reSpeaker **XVF3800** 4 麦板，上下平行叠放，**两块板间距 6.0 cm**，方形麦克风边长 66.6 mm，两块板朝向一致。
-- 这些几何参数写在 [array.json](array.json)。如果你们的支架尺寸不一样，**一定要改这个文件**，否则方向全错。
+- 这些几何参数写在 [config/array.json](config/array.json)。如果你们的支架尺寸不一样，**一定要改这个文件**，否则方向全错。
 - 板上的 USB-C 口方向定义为 0°。游戏里默认 USB-C 正对玩家，界面上有 "USB-C faces players" 选项可以改。
 - XVF3800 固件：上板用 Seeed I²S master 1.0.9，`inthost-lr48-sqr-i2c`；下板用 XMOS I²S slave 3.2.1，`intdev-lr48-sqr-i2c`。见 [firmware/esp32/README.md](firmware/esp32/README.md)。
 
@@ -132,20 +132,19 @@ sudo apt install python3-libgpiod python3-venv cmake g++
 ```bash
 mkdir -p ~/projects && cd ~/projects
 git clone https://github.com/RyanZhang0412/Snake---Hear-then-locate-.git
-cd Snake---Hear-then-locate-
-git checkout native-pipeline
+cd Snake---Hear-then-locate-/src
 
 python3 -m venv --system-site-packages .venv      # --system-site-packages 才能用到 apt 装的 gpiod
 .venv/bin/pip install -r requirements-multiplayer.txt spidev sherpa-onnx==2.0.3
 ```
 
-我们 Jetson 上实际的版本：numpy 2.2.6、pyserial 3.5、ai-edge-litert 2.4.1、vosk 0.3.45、sherpa-onnx 2.0.3、spidev 3.8。`yamnet.tflite` 是拍手分类模型，已经在仓库里。
+我们 Jetson 上实际的版本：numpy 2.2.6、pyserial 3.5、ai-edge-litert 2.4.1、vosk 0.3.45、sherpa-onnx 2.0.3、spidev 3.8。`audio/yamnet.tflite` 是拍手分类模型，已经在仓库里。
 
 **Jetson 不能上网怎么办**：在能上网的电脑上执行 `pip download --platform manylinux2014_aarch64 --python-version 3.10 --only-binary=:all: -d wheels <包名>`，把 `wheels/` 拷过去，再执行 `pip install --no-index --find-links wheels <包名>`。
 
 ### 5.3 模型，不在 git 里
 
-放在仓库根目录的 `models/` 下，目录名不能改：
+放在 `src/models/` 下，目录名不能改：
 
 ```
 models/vosk-model-small-en-us-0.15/                              约 68 MB，必需
@@ -155,7 +154,7 @@ models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01/     约 20 MB，可
 - Vosk：<https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip>
 - sherpa：<https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2>
 
-在电脑上下载解压后 `scp -r models jetson@<ip>:~/projects/Snake---Hear-then-locate-/`。
+在电脑上下载解压后 `scp -r models jetson@<ip>:~/projects/Snake---Hear-then-locate-/src/`。
 
 ### 5.4 编译 C++ 链路
 
@@ -250,7 +249,7 @@ native/build/xvf_core --multitest /tmp/m.raw --offset 0.66 --vosk-model models/v
    1. 把声源放在**两块板中间那条缝的高度**，比如手机放音乐，或者人蹲下来对着缝说话。
    2. 点 **Calibrate vertical angle**，持续发声 5 秒，面板上能看到票数在涨。
    3. 完成后会显示新旧两个偏移值。如果是误操作，**1 分钟内**点 **Undo** 恢复。
-   4. 结果保存在 `calibration.json`，不在 git 里，服务重启后还在。
+   4. 结果保存在 `config/calibration.json`，不在 git 里，服务重启后还在。
    5. 注意：没把声源放在中间高度就点了校准，会用环境声算出一个错的值，仰角就全乱了。
 5. 喊一声试试，看球上的方向点是不是指向你。
 
@@ -269,7 +268,7 @@ export XVF_WIFI_SSID=<2.4G 热点名> XVF_WIFI_PASSWORD=<密码>     # Windows �
 python app.py --multiplayer --live --port 8000                  # 可加 --serial COM5；不加会自动找 CH340
 ```
 
-Windows 下也可以双击 `Start-Live.cmd` 或 `Multiplayer-Live.cmd`。这个方案**只有 Python 链路**：Windows 上没有 xvf_core，C++ 按钮是灰的；Linux 上就算编译了，点 C++ 也会因为没有 SPI 启动失败，然后自动退回 Python。Duel 需要轮流喊，Bond 是拍手版，见 [MULTIPLAYER.md](MULTIPLAYER.md)。
+Windows 下也可以双击 `windows/Start-Live.cmd` 或 `windows/Multiplayer-Live.cmd`。这个方案**只有 Python 链路**：Windows 上没有 xvf_core，C++ 按钮是灰的；Linux 上就算编译了，点 C++ 也会因为没有 SPI 启动失败，然后自动退回 Python。Duel 需要轮流喊，Bond 是拍手版，见 [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)。
 
 ### C. 无硬件演示
 
@@ -297,7 +296,7 @@ python app.py --multiplayer          # 打开 /multiplayer，界面标 DEMO · S
   1. 点 P1，P1 一个人喊一声 snake，8 秒内有效。依次登记，最多 4 个人，两两至少隔 35°。
   2. 登记后只在这几个方向上分离，不再盲找。可以同时分开 3 到 4 个人，墙面反射也抢不走波束。
   3. 登记完不要挪位置。点 Clear 回到盲找。
-- 关键词在 [multiplayer_config.json](multiplayer_config.json) 的 `competitive.players` 里改，C++ 链路和游戏顶部都会自动跟着变。Bond 用的词写死在两处：`app.py` 的 `BOND_WORD` 和 `snake3d/game.html` 的 `BOND_WORD`，要改得两边一起改。
+- 关键词在 [config/multiplayer_config.json](config/multiplayer_config.json) 的 `competitive.players` 里改，C++ 链路和游戏顶部都会自动跟着变。Bond 用的词写死在两处：`app.py` 的 `BOND_WORD` 和 `snake3d/game.html` 的 `BOND_WORD`，要改得两边一起改。
 
 ---
 
@@ -305,9 +304,9 @@ python app.py --multiplayer          # 打开 /multiplayer，界面标 DEMO · S
 
 | 文件 | 内容 | 在不在 git 里 |
 | --- | --- | --- |
-| `array.json` | 阵列几何：板间距、方形边长、通道顺序 | 在 |
-| `calibration.json` | 垂直角校准的偏移，单位是采样点 | **不在**，每台机器自己校准 |
-| `multiplayer_config.json` | 多人名单和关键词、拍手模式参数 | 在 |
+| `config/array.json` | 阵列几何：板间距、方形边长、通道顺序 | 在 |
+| `config/calibration.json` | 垂直角校准的偏移，单位是采样点 | **不在**，每台机器自己校准 |
+| `config/multiplayer_config.json` | 多人名单和关键词、拍手模式参数 | 在 |
 | `models/` | Vosk 和 sherpa 模型 | **不在**，按 5.3 下载 |
 | `snake3d/levels/hall_0807/` | LiDAR 房间：体素、点云、物体 | 在 |
 
@@ -318,12 +317,12 @@ python app.py --multiplayer          # 打开 /multiplayer，界面标 DEMO · S
 | 文件 | 作用 |
 | --- | --- |
 | `app.py` | 主程序：采集线程、Python 定位、HTTP 和 WebSocket、校准、切换链路、Duel/Bond 的关键词路由和矢量合成 |
-| `multiplayer_app.py`、`mp_bridge.py`、`multiplayer_core.py` | 多人模式：名单、拍手版合作、`/multiplayer` 页面的 API |
+| `multiplayer_app.py`、`multiplayer/mp_bridge.py`、`multiplayer/multiplayer_core.py` | 多人模式：名单、拍手版合作、`/multiplayer` 页面的 API |
 | `native/xvf_core.cpp` | C++ 链路：SPI 读取、GCC-PHAT/SRP、两人分离 `MultiSource`、Vosk 识别线程、校准投票 |
-| `native_pipeline.py` | 启动 xvf_core，把它的 UDP 输出转给 app.py |
-| `stream.py`、`localize.py`、`tracking.py`、`speech_events.py`、`sound_events.py` | Python 链路：串口/SPI/Wi-Fi 采集、定位、方向跟踪、关键词、拍手 |
-| `snake3d/game.html`、`snake3d/snake3d.js`、`sphere.js` | 游戏页面、游戏引擎、方向球 |
-| `index.html`、`ui.js` | 原来的阵列校准页，在 `/` |
+| `audio/native_pipeline.py` | 启动 xvf_core，把它的 UDP 输出转给 app.py |
+| `audio/stream.py`、`audio/localize.py`、`audio/tracking.py`、`audio/speech_events.py`、`audio/sound_events.py` | Python 链路：串口/SPI/Wi-Fi 采集、定位、方向跟踪、关键词、拍手 |
+| `snake3d/game.html`、`snake3d/snake3d.js`、`web/sphere.js` | 游戏页面、游戏引擎、方向球 |
+| `web/index.html`、`web/ui.js` | 原来的阵列校准页，在 `/` |
 
 ## 12. 故障排查
 
@@ -332,7 +331,7 @@ python app.py --multiplayer          # 打开 /multiplayer，界面标 DEMO · S
 | ping 不通 Jetson | 笔记本网卡不是 192.168.137.x，看第 6 节；或者 VPN 在拦 |
 | 两块板都不出读数，`windows` 不涨、gaps 一直增加，或者提示"麦克风路由设置失败" | ESP32 卡住了。**一键重启麦克风**：游戏面板的 **↻ Mic** 按钮，或在 Jetson 上运行 `bash scripts/restart_mic.sh`，也可以发 WebSocket 命令 `{"type":"restart_mic"}` 或 `POST /api/restart_mic`（请求头带 `X-Array-UI: local`）。它会停止采集、复位 ESP32、重新初始化两块板，再用原来的链路继续跑，设置都保留。还不行就拔插 ESP32 的 USB |
 | 方向左右或前后反了 | 面板上的 "USB-C faces players" 和实际摆放不一致 |
-| 仰角明显不对 | 重新做垂直角校准，见第 7 节第 4 步；还要确认 `array.json` 和支架尺寸一致 |
+| 仰角明显不对 | 重新做垂直角校准，见第 7 节第 4 步；还要确认 `config/array.json` 和支架尺寸一致 |
 | 延迟显示几百 ms 以上 | 确认用的是 C++。如果 C++ 也高，看 `journalctl` 里有没有报错 |
 | 改了 C++ 代码但行为没变 | 编译被跳过了，用 `--clean-first` 重新编译，见 5.4 |
 | C++ 按钮是灰的 | `native/build/xvf_core` 不存在，没编译，或者没用 `--live` 启动 |

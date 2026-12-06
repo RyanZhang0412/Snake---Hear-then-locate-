@@ -1,6 +1,6 @@
 """Two-speaker detection sweep with the real C++ MultiSource code (xvf_core --multitest).
 
-Two speech clips play at the same time on the real array geometry (src/array.json); we vary the angle between the
+Two speech clips play at the same time on the real array geometry (src/config/array.json); we vary the angle between the
 speakers, the loudness of the second one and the strength of one wall reflection per speaker, run the unmodified
 C++ two-speaker stage, and count the fraction of overlap time in which each speaker has its own beam within 20 deg.
 
@@ -13,10 +13,10 @@ import os, sys, json, subprocess, itertools, re, importlib.util, numpy as np
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1] / "src"; sys.path.insert(0, str(REPO))
-from localize import Localizer, RATE
+from audio.localize import Localizer, RATE
 spec = importlib.util.spec_from_file_location("ms", REPO / "native/multi_sim.py"); ms = importlib.util.module_from_spec(spec); spec.loader.exec_module(ms)
 S = HERE; BIN = Path(os.environ.get("XVF_CORE", REPO / "native/build/xvf_core")); RAW = HERE / "mix.raw"
-pos = Localizer(REPO / "array.json").positions; OFF = .66; HOP = 1024
+pos = Localizer(REPO / "config" / "array.json").positions; OFF = .66; HOP = 1024
 w0 = ms.read_wav(S / "wavs/0.wav"); w1 = ms.read_wav(S / "wavs/1.wav")
 CLIPS = [w0[:6 * RATE], w1[:6 * RATE], w1[8 * RATE:14 * RATE]]          # 3 different 6 s utterances
 def norm(x): return x / np.sqrt(np.mean(x ** 2))
@@ -33,7 +33,7 @@ def run(az_a, el_a, az_b, el_b, gain_b_db, refl, pair, seed):
         if refl: mix += refl * ms.place(np.r_[np.zeros(128), x][:n], ms.unit(az + 150, el - 10), pos, OFF, n)
     mix += 10 ** (-30 / 20) * rng.standard_normal(mix.shape); mix *= .05 / np.abs(mix).max()
     (mix * 2 ** 31).astype("<i4").tofile(RAW)
-    out = subprocess.run([str(BIN), "--multitest", str(RAW), "--offset", str(OFF), "--array", str(REPO / "array.json"), "--hop", str(HOP), "--beam-every", "1"],
+    out = subprocess.run([str(BIN), "--multitest", str(RAW), "--offset", str(OFF), "--array", str(REPO / "config" / "array.json"), "--hop", str(HOP), "--beam-every", "1"],
                          capture_output=True, text=True).stdout
     beams = []
     for line in out.splitlines():

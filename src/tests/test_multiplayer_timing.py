@@ -6,8 +6,8 @@ from unittest.mock import Mock
 
 import numpy as np
 
-from localize import Localizer, RATE
-from mp_bridge import MultiplayerBridge, load_config
+from audio.localize import Localizer, RATE
+from multiplayer.mp_bridge import MultiplayerBridge, load_config
 from multiplayer_app import MultiplayerEngine, _ClapTap
 
 
@@ -23,9 +23,9 @@ class Clock:
 
 class AudioBoundaryTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config(ROOT / "multiplayer_config.json")
+        self.config = load_config(ROOT / "config" / "multiplayer_config.json")
         self.clock = Clock()
-        positions = Localizer(ROOT / "array.json").positions
+        positions = Localizer(ROOT / "config" / "array.json").positions
         self.model = SimpleNamespace(
             positions=positions, gap_cm=6.,
             measure=Mock(return_value=(None, np.zeros(2), np.ones((8, 257)))),
@@ -125,7 +125,7 @@ class AudioBoundaryTests(unittest.TestCase):
 class WatermarkBatchTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.bridge = MultiplayerBridge(load_config(ROOT / "multiplayer_config.json"), clock=self.clock)
+        self.bridge = MultiplayerBridge(load_config(ROOT / "config" / "multiplayer_config.json"), clock=self.clock)
 
     def test_delivery_jitter_does_not_split_one_acoustic_round(self):
         self.bridge.receive_claps([{"player_id": "p1", "rms": .02}], RATE,

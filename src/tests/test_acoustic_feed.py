@@ -16,10 +16,10 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from acoustic_ws import AcousticFeedServer, WS_GUID, build_acoustic_frame, direction_vector_cw
+from audio.acoustic_ws import AcousticFeedServer, WS_GUID, build_acoustic_frame, direction_vector_cw
 from app import Engine, save_calibration
-from localize import Localizer, RATE, WINDOW
-from mp_bridge import load_config
+from audio.localize import Localizer, RATE, WINDOW
+from multiplayer.mp_bridge import load_config
 from multiplayer_app import MultiplayerEngine, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,7 +99,7 @@ def _ws_read_frame(sock):
 
 class CandidateExtractionTests(unittest.TestCase):
     def setUp(self):
-        self.model = Localizer(ROOT / "array.json")
+        self.model = Localizer(ROOT / "config" / "array.json")
 
     def test_single_source_returns_matching_top_candidate(self):
         rng = np.random.default_rng(7)
@@ -213,8 +213,8 @@ class AcousticFeedTests(unittest.TestCase):
 
 class MergedIntegrationHTTPTests(unittest.TestCase):
     def setUp(self):
-        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "array.json"),
-                                        load_config(ROOT / "multiplayer_config.json"))
+        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "config" / "array.json"),
+                                        load_config(ROOT / "config" / "multiplayer_config.json"))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), multiplayer_handler_for(self.engine))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -254,8 +254,8 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             cal = Path(tmp) / "calibration.json"
             save_calibration(cal, 1.234, 6.0)
-            eng = MultiplayerEngine("live", Localizer(ROOT / "array.json"),
-                                    load_config(ROOT / "multiplayer_config.json"),
+            eng = MultiplayerEngine("live", Localizer(ROOT / "config" / "array.json"),
+                                    load_config(ROOT / "config" / "multiplayer_config.json"),
                                     calibration_path=cal)
             try:
                 self.assertAlmostEqual(eng.offset, 1.234, places=3)

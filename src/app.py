@@ -14,13 +14,13 @@ import webbrowser
 
 import numpy as np
 
-from acoustic_ws import AcousticFeedServer, build_acoustic_frame, resolve_mode
-from localize import Localizer, RATE
-from mic_preview import RecentAudio, preview_pair
-from sound_events import ClapMonitor, Yamnet, pcm_levels
-from speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
-from stream import prepare_esp, prepare_esp_spi, receive, receive_spi
-from native_pipeline import NativeRunner, native_available
+from audio.acoustic_ws import AcousticFeedServer, build_acoustic_frame, resolve_mode
+from audio.localize import Localizer, RATE
+from audio.mic_preview import RecentAudio, preview_pair
+from audio.sound_events import ClapMonitor, Yamnet, pcm_levels
+from audio.speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
+from audio.stream import prepare_esp, prepare_esp_spi, receive, receive_spi
+from audio.native_pipeline import NativeRunner, native_available
 
 # spoken Bond (C++ pipeline): both players say the same word; words within 0.5 s add up; same speaker = within
 # 35 deg; cancel below 25% of the forces. The same word on the other separated output within 0.6 s at under 35% of
@@ -37,7 +37,7 @@ def _unit_cw(azimuth, elevation):
     """Array axes [front, right, up]; azimuth clockwise from front, like the frames sent to the game."""
     az, el = math.radians(azimuth), math.radians(elevation)
     return np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
-from tracking import DirectionTracker, SoundActivity
+from audio.tracking import DirectionTracker, SoundActivity
 
 ROOT = Path(__file__).resolve().parent
 WEAK_CLAP_SCORE = .36
@@ -133,7 +133,7 @@ class Engine:
         self.recent_audio = RecentAudio() if mode == "live" else None
         if mode == "live":
             try:
-                self.monitor = ClapMonitor(Yamnet(ROOT / "yamnet.tflite"))
+                self.monitor = ClapMonitor(Yamnet(ROOT / "audio" / "yamnet.tflite"))
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
                 print("Clap recognition unavailable:", exc, flush=True)
             if speech_model is not None:
@@ -939,13 +939,13 @@ class Engine:
 def handler_for(engine):
     class Handler(BaseHTTPRequestHandler):
         files = {
-            "/": ("index.html", "text/html; charset=utf-8"),
-            "/snake": ("snake.html", "text/html; charset=utf-8"),
-            "/snake.js": ("snake.js", "application/javascript; charset=utf-8"),
-            "/game_rules.mjs": ("game_rules.mjs", "application/javascript; charset=utf-8"),
-            "/style.css": ("style.css", "text/css; charset=utf-8"),
-            "/sphere.js": ("sphere.js", "application/javascript; charset=utf-8"),
-            "/ui.js": ("ui.js", "application/javascript; charset=utf-8"),
+            "/": ("web/index.html", "text/html; charset=utf-8"),
+            "/snake": ("legacy/snake.html", "text/html; charset=utf-8"),
+            "/snake.js": ("legacy/snake.js", "application/javascript; charset=utf-8"),
+            "/game_rules.mjs": ("legacy/game_rules.mjs", "application/javascript; charset=utf-8"),
+            "/style.css": ("web/style.css", "text/css; charset=utf-8"),
+            "/sphere.js": ("web/sphere.js", "application/javascript; charset=utf-8"),
+            "/ui.js": ("web/ui.js", "application/javascript; charset=utf-8"),
         }
 
         def send_cors_headers(self):
@@ -1090,7 +1090,7 @@ def main():
     parser.add_argument("--spi-handshake-line", type=int, default=105, help="GPIO line offset for SPI data-ready handshake (Pin 29 = PQ.05 = 105)")
     parser.add_argument("--wifi-ssid", help="2.4 GHz Wi-Fi SSID for ESP32 (or set XVF_WIFI_SSID)")
     parser.add_argument("--wifi-password", help="2.4 GHz Wi-Fi password for ESP32 (or set XVF_WIFI_PASSWORD)")
-    parser.add_argument("--array", type=Path, default=ROOT / "array.json", help="microphone geometry file")
+    parser.add_argument("--array", type=Path, default=ROOT / "config" / "array.json", help="microphone geometry file")
     parser.add_argument("--calibration", type=Path, help="saved zero-elevation calibration file; defaults to calibration.json beside --array")
     parser.add_argument("--speech-model", type=Path, help="local Vosk English model directory")
     parser.add_argument("--keyword-model", type=Path, help="local English sherpa-onnx GigaSpeech keyword model directory")

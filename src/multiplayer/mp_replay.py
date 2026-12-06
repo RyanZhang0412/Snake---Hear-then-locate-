@@ -8,8 +8,8 @@ from pathlib import Path
 import threading
 import time
 
-from localize import RATE
-from mp_bridge import MultiplayerBridge, number
+from audio.localize import RATE
+from multiplayer.mp_bridge import MultiplayerBridge, number
 
 
 def replay_config(config, plan):

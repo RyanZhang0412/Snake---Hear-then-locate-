@@ -16,8 +16,8 @@ from urllib.request import Request, urlopen
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localize import Localizer
-from mp_bridge import load_config
+from audio.localize import Localizer
+from multiplayer.mp_bridge import load_config
 from multiplayer_app import MultiplayerEngine, _ClapTap, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,8 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AudioHookTests(unittest.TestCase):
     def test_ambiguous_single_doa_does_not_block_registered_multisource_fit(self):
-        config = load_config(ROOT / "multiplayer_config.json")
-        positions = Localizer(ROOT / "array.json").positions
+        config = load_config(ROOT / "config" / "multiplayer_config.json")
+        positions = Localizer(ROOT / "config" / "array.json").positions
         model = SimpleNamespace(
             positions=positions, gap_cm=6.,
             measure=Mock(return_value=(None, np.zeros(2), np.ones((8, 257)))),
@@ -69,8 +69,8 @@ class AudioHookTests(unittest.TestCase):
 
 class MultiplayerHTTPTests(unittest.TestCase):
     def setUp(self):
-        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "array.json"),
-                                        load_config(ROOT / "multiplayer_config.json"))
+        self.engine = MultiplayerEngine("demo", Localizer(ROOT / "config" / "array.json"),
+                                        load_config(ROOT / "config" / "multiplayer_config.json"))
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), multiplayer_handler_for(self.engine))
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -109,7 +109,7 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(original["multiplayer_url"], "/multiplayer")
         code, document, _ = self.request("/snake")
         self.assertEqual(code, 200)
-        self.assertEqual(document, (ROOT / "snake.html").read_bytes())
+        self.assertEqual(document, (ROOT / "legacy" / "snake.html").read_bytes())
 
     def test_original_3d_inline_modules_are_allowed_by_exact_hashes(self):
         for path in ("/snake3d/index.html", "/snake3d/hand3d.html"):

@@ -13,7 +13,7 @@ import math
 
 import numpy as np
 
-from localize import RATE
+from audio.localize import RATE
 
 
 FULL_SCALE = float(2 ** 31)

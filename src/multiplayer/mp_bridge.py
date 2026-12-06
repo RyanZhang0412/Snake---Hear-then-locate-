@@ -14,9 +14,9 @@ import threading
 import time
 import uuid
 
-from localize import RATE
-from multiplayer_core import combine_vectors, direction_vector
-from multiplayer_speech import KeywordRouter
+from audio.localize import RATE
+from multiplayer.multiplayer_core import combine_vectors, direction_vector
+from multiplayer.multiplayer_speech import KeywordRouter
 
 MODES = ("cooperative", "competitive")
 

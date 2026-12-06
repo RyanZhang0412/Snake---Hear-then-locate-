@@ -5,9 +5,9 @@ import unittest
 import numpy as np
 
 from app import Engine
-from localize import Localizer, RATE
-from sound_events import ClapMonitor
-from spatial_claps import SpatialClaps
+from audio.localize import Localizer, RATE
+from audio.sound_events import ClapMonitor
+from audio.spatial_claps import SpatialClaps
 
 
 class AcceptClaps:
@@ -29,7 +29,7 @@ class WeakClapMonitor(ClapMonitor):
 class ClapEchoTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.model = Localizer(Path(__file__).resolve().parents[1] / "array.json")
+        cls.model = Localizer(Path(__file__).resolve().parents[1] / "config" / "array.json")
         cls.positions = cls.model.positions
         cls.estimator = SpatialClaps(cls.positions)
 

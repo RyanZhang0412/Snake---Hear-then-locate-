@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from localize import SLOT_HOP, SLOT_WINDOW, unpack_window
+from audio.localize import SLOT_HOP, SLOT_WINDOW, unpack_window
 
 HEADER = struct.Struct("<4sIQHHQI")
 UDP_PORT = 54322
@@ -175,7 +175,7 @@ def wifi_credentials(ssid=None, password=None):
         key = password if password is not None else os.environ.get("XVF_WIFI_PASSWORD", "")
         return explicit_ssid, key
     if sys.platform == "win32":
-        from windows_wifi import connected_credentials
+        from audio.windows_wifi import connected_credentials
         return connected_credentials()
     if sys.platform.startswith("linux"):
         try:

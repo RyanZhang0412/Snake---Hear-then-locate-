@@ -6,7 +6,7 @@ __file__ = str(Path(__file__).resolve())
 exec(open(Path(__file__).with_name("sweep.py")).read().split("rows = []")[0])
 def trace(az_a, az_b, gain, refl, pair, seed):
     run(az_a, 0, az_b, 0, gain, refl, pair, seed)            # writes RAW
-    out = subprocess.run([str(BIN), "--multitest", str(RAW), "--offset", str(OFF), "--array", str(REPO / "array.json"), "--hop", str(HOP), "--beam-every", "1"], capture_output=True, text=True).stdout
+    out = subprocess.run([str(BIN), "--multitest", str(RAW), "--offset", str(OFF), "--array", str(REPO / "config" / "array.json"), "--hop", str(HOP), "--beam-every", "1"], capture_output=True, text=True).stdout
     return [[(b["azimuth"], b["elevation"]) for b in json.loads(m.group(2)) if b["on"]] for m in (re.match(r"t=\s*([\d.]+) beams=(.*)", l) for l in out.splitlines()) if m]
 cats = {"second beam on a reflection": 0, "second beam elsewhere": 0, "only one beam": 0, "both found": 0}
 gap = lambda a, b: abs((a - b + 180) % 360 - 180)

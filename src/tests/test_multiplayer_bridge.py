@@ -7,8 +7,8 @@ import unittest
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from localize import RATE
-from mp_bridge import MultiplayerBridge, load_config
+from audio.localize import RATE
+from multiplayer.mp_bridge import MultiplayerBridge, load_config
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -27,7 +27,7 @@ class Clock:
 class BridgeTests(unittest.TestCase):
     def setUp(self):
         self.clock = Clock()
-        self.config = load_config(ROOT / "multiplayer_config.json")
+        self.config = load_config(ROOT / "config" / "multiplayer_config.json")
         self.bridge = MultiplayerBridge(self.config, clock=self.clock)
 
     def clap(self, *players):
