@@ -9,11 +9,17 @@ with no build step.
 
 ## Run
 
+From the repository root, open the game menu and choose the number of players and the input device.
+
 ```bash
-./run.sh            # camera mode: serves on localhost:8000 and opens the browser
-./run.sh keyboard   # keyboard mode, for testing without a camera
-./run.sh audio      # audio mode, connects to ws://localhost:8765 (see AUDIO_API.md)
+cd src/frontend
+./run.sh
 ```
+
+The launcher prints the local URL for `game.html` and opens it in your browser. To skip the menu
+and start a solo game, run `./run.sh camera`, `./run.sh keyboard`, or `./run.sh audio` from the
+same directory. Audio mode connects to `ws://localhost:8765`. Press Ctrl+C in the terminal to stop the server.
+
 The first run downloads MediaPipe, about 37 MB, into `vendor/` (`tools/fetch_vendor.sh`). Needs Python 3 for the
 static server and a browser with WebGL2. Allow camera access when the browser asks.
 
@@ -30,7 +36,8 @@ static server and a browser with WebGL2. Allow camera access when the browser as
 - **Camera panel**: a *speed* slider, and a *depth bias* slider. A single camera tends to read a finger as
   pointing slightly towards the screen. If the snake drifts forward while you point sideways, raise it to about 0.2.
 
-URL options: `?mode=camera|audio|keyboard`, `?pellets=N`, `?level=levels/<name>/`, `?bias=0.2`,
+For a direct link to a solo keyboard game, use `game.html?players=1&input=keyboard&start=1`.
+The single-player `index.html` also accepts `?mode=camera|audio|keyboard`, `?pellets=N`, `?level=levels/<name>/`, `?bias=0.2`,
 `?audio=ws://host:port`, `?camera=<part of the camera name>`. IR / Windows Hello cameras are skipped automatically.
 
 ## Modes
@@ -42,7 +49,7 @@ URL options: `?mode=camera|audio|keyboard`, `?pellets=N`, `?level=levels/<name>/
 | keyboard | arrows / WASD / E Q | + / − keys |
 
 Audio protocol for the mic-array program: **[AUDIO_API.md](AUDIO_API.md)**. `tools/fake_audio_server.py` is a
-runnable, stdlib-only reference sender. Multiplayer is planned; the engine already supports several snakes per world.
+runnable, stdlib-only reference sender. For two players, open the game menu and choose Duel or Bond.
 
 ## How the map is made
 
@@ -76,7 +83,8 @@ Python needs `numpy scipy open3d matplotlib`, plus `rosbags` for `export_scene.p
 
 | Path | What |
 |---|---|
-| `index.html` | the game: WebGL2 rendering, fixed camera, modes, HUD |
+| `game.html` | main game and start menu for solo, Duel, and Bond play |
+| `index.html` | single-player game with a fixed camera and input mode controls |
 | `snake3d.js` | game engine, DOM-free: flight, turning, voxel collision with sliding, food, pellets, growth |
 | `hand_tracker.js` | webcam + MediaPipe Hand Landmarker setup; skips IR cameras |
 | `hand_direction.js` | hand → 3D direction: index-finger line fit, wrist → middle knuckle, palm normal, One Euro filter |
