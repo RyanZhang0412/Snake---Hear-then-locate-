@@ -1,12 +1,8 @@
-"""Registered-direction clap levels and loudness-weighted cooperative control.
+"""Estimate clap RMS per registered player and sum their direction vectors.
 
-This module uses raw (int32-scale) microphone amplitudes for force.  A PHAT
-localization score is never interpreted as loudness.  Up to ten registered
-players are supported.  Sparse, well-explained onsets use a waveform fit; dense
-overlaps use a nonnegative broadband covariance-power model.  The latter assumes
-independent broadband clap signals and deliberately reports level uncertainty.
-It is a power estimator, not a claim to separate ten arbitrary waveforms from
-eight microphones.
+Sparse claps use a regularized complex waveform fit across the 8 mics, and
+heavier overlaps fall back to a nonnegative spatial-covariance fit across four
+frequency bands (1 to 6.5 kHz). Force scales linearly with raw int32 RMS.
 """
 from itertools import combinations
 import math
@@ -34,7 +30,7 @@ def _number(value, name, minimum=None, maximum=None):
 
 
 def direction_vector(azimuth, elevation=0.):
-    """Return array axes [front, right, up]; azimuth is clockwise from front."""
+    """Return array axes [front, right, up] with azimuth clockwise from front."""
     az = math.radians(_number(azimuth, "azimuth") % 360.)
     el = math.radians(_number(0. if elevation is None else elevation,
                               "elevation", -90., 90.))
@@ -60,14 +56,11 @@ def _registrations(registrations):
 
 
 def combine_vectors(contributions, registrations, rms_reference=.02, max_speed=1.8, dead_zone=.03):
-    """Combine received linear RMS amplitudes without per-round normalization.
+    """Sum per-player vectors weighted by ``rms * gain / rms_reference``.
 
-    A player's force is ``rms * gain / rms_reference``.  Repeated entries for a
-    player retain the strongest clap, preventing duplicate delivery from adding
-    artificial force.  ``rms_uncertainty`` is optional; exact/simulated inputs
-    therefore retain ordinary vector algebra.  Dense-fit uncertainty is a
-    heuristic uncertainty radius, not a statistically calibrated confidence
-    interval.  A resultant within 1.5 times its combined radius is held still.
+    Only the strongest entry per player in the batch is kept so duplicate onset
+    triggers do not stack. Stops the snake if the sum falls inside ``dead_zone``
+    or within 1.5x the combined ``rms_uncertainty`` radius.
     """
     roster = {item["id"]: item for item in _registrations(registrations)}
     reference = _number(rms_reference, "rms_reference", 1e-9)
@@ -118,12 +111,11 @@ def combine_vectors(contributions, registrations, rms_reference=.02, max_speed=1
 
 
 class RegisteredClapEstimator:
-    """Estimate clap RMS at registered directions using a 512 x 8 onset frame.
+    """Fit clap RMS at registered player directions on a 512 x 8 onset frame.
 
-    ``offset`` and ``phase`` are in samples, with the same convention as
-    ``Localizer``.  Until cross-board timing is calibrated, all fitting uses
-    independent four-channel boards, never cross-board phase.  Elevation omitted
-    at enrollment means horizontal steering, not a measured vertical angle.
+    ``offset`` and ``phase`` are in samples (matching ``Localizer``). When
+    ``offset`` is ``None``, the two 4-mic boards are solved separately without
+    cross-board phase. Players registered without elevation steer horizontally.
     """
     frame = 512
     defaults = {
@@ -184,8 +176,8 @@ class RegisteredClapEstimator:
         weighted = spectrum * weight[:, None]
         original = float(np.vdot(weighted, weighted).real)
         selected, residual = [], original
-        # Save one degree of freedom to detect unexplained data.  This cap applies
-        # only to instantaneous waveform fitting; the power model can use all ten.
+        # Leave one degree of freedom so the waveform fit can still see residual error.
+        # The covariance power fallback below can use all 10 players.
         singular = np.linalg.svd(atoms[:, ::8, groups[0]].transpose(1, 2, 0), compute_uv=False)
         rank = int(np.median(np.sum(singular > .03 * singular[:, :1], axis=1)))
         capacity = min(int(self.config["max_active_sources"]), max(1, rank - 1), len(atoms))
@@ -199,8 +191,8 @@ class RegisteredClapEstimator:
                 error, _ = self._fit(atoms, weighted, [*selected, candidate], groups)
                 if error < best_energy:
                     best, best_energy = candidate, error
-            # Incoherent channel noise explains about 1 / remaining_channels by
-            # chance.  Require a little more than that before adding a waveform.
+            # Random noise across the remaining channels drops residual energy by
+            # roughly 1 / remaining_channels, so require a bit more than that.
             chance = 1. / max(1, len(groups[0]) - len(selected)) + .04
             threshold = max(self.config["min_source_fraction"] * original,
                             max(self.config["min_residual_fraction"], chance) * residual)
@@ -264,9 +256,8 @@ class RegisteredClapEstimator:
         rms = np.sqrt(np.maximum(0., self.level_scale * total[:-1]))
         band_shares = energy[:, :-1] / np.maximum(energy[:, :-1].sum(axis=1, keepdims=True), 1e-30)
         mean_share = np.maximum(band_shares.mean(axis=0), 1e-9)
-        # Between-band disagreement includes both estimation error and true
-        # spectral variation.  Keep a conservative finite-window floor, since
-        # four band fits are not repeated independent real-world measurements.
+        # Use spread across the four sub-bands as a rough error bar, floored by
+        # covariance_uncertainty_fraction so a lucky 4-band match stays cautious.
         relative_error = .5 * np.std(band_shares, axis=0) / mean_share
         relative_error = np.maximum(self.config["covariance_uncertainty_fraction"], relative_error)
         uncertainty = rms * np.minimum(relative_error, 1.)
@@ -315,9 +306,8 @@ class RegisteredClapEstimator:
         else:
             groups = [np.arange(4), np.arange(4, 8)]
         close = directions @ directions.T > math.cos(math.radians(self.config["minimum_separation_deg"]))
-        # A planar board cannot distinguish mirrored elevations, even when those
-        # angles are far apart numerically.  Check actual steering equivalence
-        # in the timing groups available for this frame, not just angular gap.
+        # Before vertical calibration a flat 4-mic board has identical delays for
+        # +el and -el, so check steering-vector inner products as well as angle gap.
         coherence = np.zeros((len(roster), len(roster)))
         for channels in groups:
             part = atoms[:, :, channels]

@@ -1,8 +1,7 @@
-"""Thread-safe event bridge for registered claps and keyword-owned snakes.
+"""Session state and event queue for cooperative claps and keyword-steered snakes.
 
-The bridge is independent of capture and HTTP. It never treats a PHAT score as
-loudness. Audio sample indices group live clap onsets. Live capture advances a
-classified-audio watermark to finish batches; direct callers can use a clock.
+Groups live clap onsets by sample index and flushes each 350 ms batch once the
+classifier watermark moves past the batch end (or by wall clock in demo mode).
 """
 from collections import deque
 from copy import deepcopy
@@ -104,7 +103,7 @@ class MultiplayerBridge:
         self.mode = self.config["mode"]
         self.rosters = {mode: deepcopy(self.config[mode]["players"]) for mode in MODES}
         if input_mode == "demo":
-            # These are visibly labelled simulation positions, not measured data.
+            # Default demo layout: space players evenly around the circle.
             players = self.rosters["cooperative"]
             for index, player in enumerate(players):
                 if player.get("azimuth") is None:
@@ -266,7 +265,7 @@ class MultiplayerBridge:
         mixed = combine_vectors(contributions, self.registrations(),
                                 rms_reference=coop["rms_reference"],
                                 max_speed=coop["max_speed"], dead_zone=coop["dead_zone"])
-        # The localizer uses x=front,y=right. Browser control uses x=right,y=front.
+        # Localizer uses [front, right, up], while the browser expects [right, front, up].
         d = mixed["dir"] if mixed["dir"] is not None else [0., 0., 0.]
         event = self._publish(
             "shared", [d[1], d[0], d[2]], mixed["speed"], stop=mixed["stop"],
@@ -287,7 +286,7 @@ class MultiplayerBridge:
 
     def receive_claps(self, contributions, sample, diagnostics=None, *, expected_epoch=None,
                       wait_for_watermark=False):
-        """Accumulate unique onset results; classifier/display duplicates do not add force."""
+        """Record clap contributions for ``sample``, keeping each player's peak in the batch."""
         with self.lock:
             if expected_epoch is not None and self.epoch != expected_epoch:
                 return
@@ -314,9 +313,8 @@ class MultiplayerBridge:
                 self._flush()
             if self.pending_sample is None:
                 self.pending_sample = sample
-                # Classification is delivered in hops and can arrive late. A
-                # live round ends only after capture has classified its entire
-                # sample interval, never merely 350 ms after the first delivery.
+                # Onset classification runs in hops and can finish slightly late, so
+                # live batches close on the processed-sample watermark rather than a timer.
                 self.pending_deadline = None if wait_for_watermark else self.clock() + seconds
             for item in checked:
                 player_id = item["player_id"]

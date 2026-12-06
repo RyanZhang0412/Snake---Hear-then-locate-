@@ -1,7 +1,7 @@
-"""Recorded-transient playback with explicitly assigned player direction.
+"""Play back extracted recording transients through the cooperative bridge.
 
-This is an offline-input demonstration, not array localization. It uses the
-normal cooperative bridge's vector rules and sample-based 350 ms grouping.
+Feeds scheduled transient events into ``MultiplayerBridge`` using the same
+350 ms sample-window grouping and vector-sum rules as live play.
 """
 from copy import deepcopy
 from pathlib import Path
@@ -62,7 +62,7 @@ def compile_controls(plan, config):
 
 
 class AudioReplay:
-    """One local playback timeline. No audio bytes are uploaded to any service."""
+    """Track playback position for a local recording and emit scheduled controls."""
 
     def __init__(self, bridge, plan, schedule, audio_path, clock=time.monotonic):
         self.bridge = bridge
@@ -112,8 +112,7 @@ class AudioReplay:
         with self.lock:
             now = self.clock()
             if self.playing and now - self.last_poll > 1.25:
-                # The visual game is client-side. Hold the last observed timeline
-                # instead of catching up a whole outage as a burst of controls.
+                # Pause on a polling gap instead of dumping missed controls all at once.
                 self.playing = False
                 self.anchor = None
                 self.needs_restart = True
@@ -179,7 +178,7 @@ class AudioReplay:
 
 
 def byte_range(header, size):
-    """One HTTP bytes range; return inclusive start/end or raise ValueError."""
+    """Parse an HTTP Range header and return inclusive ``(start, end)`` byte offsets."""
     if not header:
         return 0, size - 1
     if not header.startswith("bytes=") or "," in header:

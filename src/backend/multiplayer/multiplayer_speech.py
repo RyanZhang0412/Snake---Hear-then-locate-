@@ -1,12 +1,8 @@
-"""Per-player spoken keywords for the shared-room multiplayer game.
+"""Spoken keyword routing for Competitive multiplayer mode.
 
-Identity comes from the recognized phrase, never from a room sector. Direction
-comes from the same utterance's stable acoustic estimates. This front end
-accepts one utterance at a time; it does not separate overlapping voices.
-
-Vosk is an optional live-input dependency. Importing this module and using the
-demo or the pure keyword router does not require Vosk or a downloaded model.
-The original ``speech_events.py`` and its Snake trigger remain unchanged.
+Each configured player owns a keyword (with an optional "hey" prefix). When a
+phrase matches, that snake turns toward the tracked direction of the utterance.
+This Python path decodes one phrase at a time using Vosk when installed.
 """
 import json
 import math
@@ -20,19 +16,18 @@ from hardware.speech.speech_events import SpeechTrigger, speech_audio
 
 
 def _phrase(value):
-    """Normalize case/spacing without accepting substring keyword matches."""
+    """Lowercase and collapse whitespace while keeping full-word boundaries."""
     if not isinstance(value, str):
         return ""
     return " ".join(value.casefold().strip(" \t\r\n.,!?;:").split())
 
 
 class KeywordRouter:
-    """Validate a roster and route whole, confident decoder results.
+    """Map decoded Vosk phrases to configured players.
 
-``players`` contains objects with unique ``id`` and ``keyword`` strings. Each
-keyword accepts its exact phrase and an optional ``hey`` prefix. A complete
-result mentioning multiple keywords is rejected rather than arbitrarily
-selecting a player.
+    ``players`` holds dicts with unique ``id`` and ``keyword`` strings. Accepts
+    the bare keyword or ``hey <keyword>``, and drops phrases that contain more
+    than one player keyword.
     """
 
     def __init__(self, players, min_confidence=.65):
@@ -125,8 +120,8 @@ class KeywordRecognizer(KeywordRouter):
         decoder = self.recognizer_factory(self.model, RATE, json.dumps(self.grammar))
         decoder.SetWords(True)
         completed = decoder.AcceptWaveform(pcm.tobytes())
-        # Include a possible trailing result. This prevents routing the first
-        # keyword when a single captured phrase actually contains two players.
+        # Merge Result() and FinalResult() so a clip with two spoken keywords is
+        # seen in full and rejected instead of routing only the first word.
         results = []
         if completed:
             results.append(json.loads(decoder.Result()))
@@ -159,11 +154,11 @@ def _valid_direction(direction):
 
 
 class MultiplayerSpeechTrigger(SpeechTrigger):
-    """Async keyword decoding with the original utterance-specific direction.
+    """Async Vosk keyword trigger paired with the utterance's tracked direction.
 
-The inherited segmenter calls ``stable_direction`` on estimates collected
-inside the same phrase before submitting it to the decoder worker. ``pause``
-invalidates a pending result when the game mode/calibration changes.
+    ``SpeechTrigger`` collects direction estimates across the active speech
+    segment before handing audio to the worker thread. ``pause`` drops any
+    in-flight decode when mode or calibration state changes.
     """
 
     def recognize(self, audio, direction, noise):

@@ -1,90 +1,88 @@
 Acoustic Snake: source code overview
 ====================================
 
-Theory of operation
--------------------
-1. Capture. Two Seeed reSpeaker XVF3800 4-microphone boards are stacked 6 cm
-   apart, giving 8 microphones. An ESP32 reads both boards over I2S
-   (8 channels, 16 kHz, 32-bit), compresses the samples losslessly and sends
-   them to a Jetson Orin Nano over SPI (or over Wi-Fi UDP to a laptop).
-2. Localization. Every 64 ms window, GCC-PHAT is computed for all 28
-   microphone pairs. Steered response power (SRP) sums these correlations over
-   a 3-degree grid of directions on the sphere; the peak is the talker's
-   azimuth and elevation. Pairs within a board give azimuth, pairs across the
-   two boards give elevation. A one-time "vertical calibration" measures the
-   small sample offset between the two boards so that elevation is unbiased.
-3. Keywords. A streaming Vosk recognizer listens for the players' keywords
-   ("snake", "rocket"). The keyword is bound to the stable direction of the
-   last few windows. Optional delay-and-sum beamforming toward that direction
-   plus spectral subtraction cleans the audio before recognition.
-4. Two simultaneous talkers. Speech is sparse in time-frequency, so every
-   time-frequency cell votes for a direction. Up to two peaks (or up to four
-   registered player directions) become beams; a per-frequency least-squares
-   solve separates the beams, and each beam gets its own recognizer thread.
-5. Game. A browser WebGL game. The level is a LiDAR scan (Livox Mid-360 +
-   FAST-LIO) of a real room: RANSAC removes the floor, temporal voxel
-   filtering removes moving people, structure columns become walls and DBSCAN
-   clusters of objects become food. The heard direction turns the snake.
-   Camera mode instead estimates the index-finger direction with MediaPipe
-   keypoints + PCA, corrected by a region-wise calibration.
+How the system works
+--------------------
+Two Seeed reSpeaker XVF3800 4-mic boards sit 6 cm apart on standoffs. An ESP32
+reads all 8 mics over I2S at 16 kHz (32-bit), delta-packs the frames, and sends
+them to a Jetson Orin Nano over 8 MHz SPI (or over Wi-Fi UDP when testing from
+a laptop).
 
-How the files work together
----------------------------
+On the Jetson, each 4096-sample window runs GCC-PHAT across all 28 mic pairs
+and sums the correlations over a 3-degree sphere grid (SRP) to get azimuth and
+elevation. In-board pairs give azimuth, while cross-board pairs give elevation
+once a 5-second middle-plane calibration measures the fixed sample offset
+between the two boards.
+
+For voice control, Vosk listens for player keywords ("snake", "rocket", etc.)
+and pairs each match with the tracked direction of that utterance. In Duel and
+Spoken Bond on the C++ path (`xvf_core`), two people can talk at the same time:
+coherent STFT bins vote on a 5-degree azimuth grid to place up to two beams
+(or up to four registered player angles), a per-bin ridge least-squares solve
+separates the voices, and each beam feeds its own Vosk worker thread.
+
+The browser runs a WebGL 3D snake game inside a room scanned with a Livox
+Mid-360 and FAST-LIO (`mapping/`). The map exporter fits and strips the floor,
+drops moving people across time slices, turns tall structure into walls, and
+clusters tabletop or floor items into food. Players can steer with the mic
+array, with a webcam (index-finger direction via MediaPipe plus a calibrated
+depth correction), or with the keyboard.
+
+Data flow
+---------
   hardware/firmware/esp32 ──SPI──> backend/app.py ──WebSocket :8765──> frontend/game.html
                                      ├─ Python: hardware/transport + hardware/speech
                                      │          + algorithms/localization
                                      ├─ C++:    algorithms/native/xvf_core
                                      └─ HTTP :8000 serves frontend/, mapping/levels/, hardware/web/
 
-Folder layout (run everything from this src/ folder)
+Folder layout (run commands from this src/ folder)
   app.py, multiplayer_app.py
-                         Thin launchers forwarding to backend/app.py and
+                         Thin entry points that forward to backend/app.py and
                          backend/multiplayer_app.py.
 
-  hardware/              Low-level hardware, comms, speech models, debug UI & deploy
-    firmware/esp32/      ESP-IDF firmware for the ESP32 (I2S in, SPI/UDP out).
-    transport/           SPI/serial/Wi-Fi capture (stream.py), WebSocket server
-                         (acoustic_ws.py), C++ bridge (native_pipeline.py),
-                         Windows Wi-Fi helper (windows_wifi.py), mic_preview.py.
-    speech/              Speech & keyword model integration (speech_events.py:
-                         Vosk + sherpa-onnx GigaSpeech).
-    web/                 Array calibration/debug console served at /:
-                         index.html, ui.js, style.css, sphere.js.
-    scripts/             Jetson static-IP autostart, mic restart, zip builder.
-    windows/             Windows one-click launchers (*.cmd).
+  hardware/              ESP32 firmware, host transport, speech models, debug UI
+    firmware/esp32/      ESP-IDF project (dual I2S capture, SPI slave, Wi-Fi UDP).
+    transport/           stream.py (SPI, serial, Wi-Fi), acoustic_ws.py (WebSocket),
+                         native_pipeline.py (xvf_core runner), windows_wifi.py,
+                         and mic_preview.py.
+    speech/              speech_events.py (Vosk and sherpa-onnx keyword triggers).
+    web/                 Calibration and live sphere page at / (index.html, ui.js,
+                         style.css, sphere.js).
+    scripts/             Jetson static-IP service setup, mic restart, zip script.
+    windows/             Windows .cmd launchers.
 
-  algorithms/            Top-level acoustic localization & DSP algorithms
-    localization/        GCC-PHAT + SRP localizer (localize.py), tracking.py,
+  algorithms/            Localization and multi-talker DSP
+    localization/        localize.py (GCC-PHAT + SRP), tracking.py,
                          spatial_claps.py, sound_events.py, yamnet.tflite.
-    native/              C++ fast pipeline (xvf_core.cpp: SPI, GCC-PHAT/SRP,
-                         MultiSource two-talker separation, Vosk/sherpa KWS),
-                         CMakeLists.txt, multi_sim.py, parity_check.py.
+    native/              xvf_core.cpp (C++ capture, SRP, two-talker separation,
+                         streaming Vosk), CMakeLists.txt, multi_sim.py,
+                         parity_check.py.
 
-  backend/               Game server back end
-    app.py               Main HTTP/WebSocket engine, calibration persistence,
-                         Python/C++ pipeline switch, Duel/Bond routing.
-    multiplayer_app.py   Multiplayer HTTP server & /snake3d/ + /levels/ routes.
-    multiplayer/         Player roster, keyword routing, clap-based Bond,
-                         audio replay and demo senders.
+  backend/               HTTP and WebSocket server plus multiplayer state
+    app.py               Main server, calibration storage, Python and C++
+                         pipeline switching, Duel and Spoken Bond logic.
+    multiplayer_app.py   Multiplayer HTTP routes and static file serving.
+    multiplayer/         Player roster, clap Bond vector sum, keyword routing,
+                         and recorded-audio replay.
 
-  frontend/              3D Snake browser game & camera hand input
-    game.html            Main game: Solo / Duel / Bond; mic, camera, keyboard.
-    snake3d.js           3D snake physics/rules engine (DOM-free).
-    multiplayer.html/js/css, multiplayer_rules.mjs  Multiplayer UI & rules.
-    hand_tracker.js, hand_direction.js  MediaPipe camera finger direction.
+  frontend/              Browser game and camera hand tracking
+    game.html            Main game (Solo, Duel, Bond with mic, camera, keyboard).
+    snake3d.js           DOM-free 3D snake movement and collision rules.
+    multiplayer.html, .js, .css, multiplayer_rules.mjs
+                         Multiplayer test page and two-snake rules.
+    hand_tracker.js, hand_direction.js  Webcam finger-pointing input.
     school.html, test.html, index.html, hand3d.html, run.sh, tools/, tests/.
 
-  mapping/               LiDAR / SLAM map building & exported levels
-    map/                 Point-cloud to 3D level pipeline (export_scene.py,
-                         export_level3d.py, floor.py).
-    levels/              Exported 3D levels (hall_0807 = Test, scene_1202 = School).
-    data/                Raw LiDAR scan (scene_0807_20-40s.pcd).
+  mapping/               LiDAR room scans and exported levels
+    map/                 export_scene.py, export_level3d.py, floor.py.
+    levels/              hall_0807 (Test map) and scene_1202 (School map).
+    data/                scene_0807_20-40s.pcd raw scan.
 
   config/                array.json, snake_keywords.txt, multiplayer_config*.json.
-                         calibration.json is written here per machine.
+                         calibration.json is saved here at runtime.
   docs/                  ACOUSTIC_PROTOCOL.md, MULTIPLAYER.md, CONTRIBUTION_MAP.md.
   tests/                 Python unit tests (python -m unittest discover -s tests).
 
-More detail: README.md (deployment guide), algorithms/native/README.md (C++ pipeline),
-docs/MULTIPLAYER.md, docs/ACOUSTIC_PROTOCOL.md, docs/CONTRIBUTION_MAP.md,
-frontend/README.md (game & LiDAR maps).
+Further reading: README.md, INSTALL.txt, USAGE.txt, algorithms/native/README.md,
+docs/ACOUSTIC_PROTOCOL.md, docs/MULTIPLAYER.md, and frontend/README.md.

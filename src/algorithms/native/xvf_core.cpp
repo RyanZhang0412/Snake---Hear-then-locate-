@@ -1,14 +1,7 @@
-// xvf_core: native capture, localization and streaming keyword spotting for the dual-XVF3800 array.
-//
-// The C++ counterpart of the Python chain stream.py (ESP32 serial start + SPI receive + window assembly),
-// localize.py (GCC-PHAT + SRP), tracking.py (activity gate + direction tracker) and the keyword trigger in
-// speech_events.py. The arithmetic follows those files line by line so both chains agree; the differences are
-// a shorter hop (default 1024 samples = 64 ms instead of 128 ms) and a *streaming* keyword spotter
-// (sherpa-onnx C API) that fires as the word ends instead of waiting for silence and re-decoding the phrase.
-//
-// app.py starts this program when the pipeline is switched to "cpp" and relays its output to the WebSocket.
-// Output: one JSON object per UDP datagram to 127.0.0.1:--udp (see native/README.md). Input: lines on stdin
-// ("quit", "offset <samples>", "denoise 0|1", "multi 0|1", "calibrate", "fixed az,el;az,el|none").
+// xvf_core: C++ SPI capture, GCC-PHAT + SRP localization, two-talker separation, and streaming Vosk or sherpa KWS.
+// Launched by hardware/transport/native_pipeline.py when the C++ pipeline is selected (see README.md in this folder).
+// Emits UDP JSON packets to 127.0.0.1:--udp and reads runtime commands ("quit", "offset", "denoise", "multi",
+// "calibrate", "fixed", "sens") as lines on stdin.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -802,12 +795,9 @@ struct VoskSpotter {
 };
 
 // ------------------------------------------------------------------ multi-source: two talkers at the same time
-// GCC-PHAT sums every frequency of a pair into one curve, so the louder talker hides the other one. Speech is
-// sparse in time-frequency instead: in a 32 ms frame most bins belong to one talker. Each bin votes for the
-// direction its whitened phases fit best; up to two histogram peaks become beams. Per bin, a regularized
-// least-squares fit of both steering vectors separates the talkers (each output keeps its own direction and nulls
-// the other), and each output feeds its own keyword recognizer. The array is ~9.4 cm wide, so below ~700 Hz the
-// two steering vectors are nearly equal and the regularization leaves the mixture in both outputs.
+// Coherent 32 ms STFT bins vote on a 5-deg azimuth grid to place up to two beams (or fixed registered angles),
+// then ridge least-squares separates the beams per bin for per-beam Vosk threads. Below ~700 Hz the 9.4 cm
+// aperture has little phase contrast, so regularization leaves low frequencies unseparated.
 struct MultiSource {
   static constexpr int F = 512, STEP = 256, NB = F / 2 + 1, NA = 72, NE = 6, ND = NA * NE, PAST = 40, MAXB = 4;
   static constexpr double VOTE_LO = 800, VOTE_HI = 4000, SEP_LO = 250, COHERENCE = .55;

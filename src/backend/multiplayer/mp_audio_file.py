@@ -1,11 +1,8 @@
-"""Analyze a local mono/stereo recording for explicitly simulated Snake replay.
+"""Decode a local mono or stereo audio file and extract sharp attacks for replay.
 
-These are numeric transient candidates, not ML-verified claps. A normal phone
-recording is not the calibrated eight-channel array: a replay player and fixed
-direction are assigned by the caller, never inferred from stereo audio.
-
-PCM WAV files need only Python and NumPy. Other formats, such as M4A and MP3,
-use local ffmpeg/ffprobe executables. No audio is sent to a remote service.
+Reads PCM WAV directly with ``wave`` and NumPy, and uses ``ffmpeg`` plus
+``ffprobe`` for compressed formats like M4A and MP3. Extracted events are paired
+with the caller's chosen player ID and direction to build a replay schedule.
 """
 import argparse
 import json
@@ -141,11 +138,10 @@ def _read_with_ffmpeg(path, target_rate):
 
 
 def decode_audio(path, rate=16000):
-    """Return float samples x channels and explicit decode/level metadata.
+    """Return float samples (frames x channels) and decode metadata.
 
-    Channels stay separate. If decoding/resampling overshoots full scale, one
-    shared gain is applied to the entire file, preserving relative event levels.
-    The gain and original peak are reported; there is no per-event normalization.
+    Channels stay separate. If decoding or resampling clips above 1.0, a single
+    gain scales the whole recording so relative event levels stay intact.
     """
     rate = _rate(rate)
     path = Path(path).expanduser().resolve()
@@ -177,11 +173,10 @@ def decode_audio(path, rate=16000):
 
 def detect_transients(audio, rate, *, minimum_rms=.025, rise_db=10., attack_db=6., decay_db=8.,
                       minimum_band_ratio=.35, minimum_flatness=.04, refractory_seconds=.18):
-    """Find loud, fast, broadband attacks, labeling every result as a candidate.
+    """Find sharp broadband attacks in normalized PCM audio.
 
-    RMS averages channel energies, so opposite-polarity stereo cannot cancel.
-    Event ``at`` is the center of the maximum 16 ms RMS window, on a 4 ms grid.
-    This timing convention is independent of decoding/transport latency.
+    RMS is computed from mean channel energy so out-of-phase stereo still
+    registers. ``at`` is the center of the peak 16 ms window on a 4 ms hop grid.
     """
     rate = _rate(rate)
     samples = _audio_array(audio)
@@ -247,8 +242,8 @@ def detect_transients(audio, rate, *, minimum_rms=.025, rise_db=10., attack_db=6
             "rise_db": rise, "attack_db": attack, "decay_db": decay,
             "band_ratio": band_ratio, "spectral_flatness": flatness,
         })
-    # Keep the strongest window of each attack, avoiding multiple controls from
-    # ringing/tails. No amplitudes are changed by this selection.
+    # Keep the loudest window within refractory_seconds so room ringing does not
+    # emit extra events.
     chosen = []
     for candidate in sorted(candidates, key=lambda item: item["rms"], reverse=True):
         if all(abs(candidate["at"] - other["at"]) >= refractory_seconds for other in chosen):
@@ -257,7 +252,7 @@ def detect_transients(audio, rate, *, minimum_rms=.025, rise_db=10., attack_db=6
 
 
 def build_replay_plan(path, player_id="p1", azimuth=90., elevation=0., reference_rms=.12):
-    """Analyze file levels and assign one explicitly simulated player/direction."""
+    """Decode ``path``, find transient events, and tag them with ``player_id`` and angle."""
     if not isinstance(player_id, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,32}", player_id):
         raise ValueError("player_id must be a simple identifier")
     for name, value, lo, hi in (("azimuth", azimuth, -36000., 36000.),
