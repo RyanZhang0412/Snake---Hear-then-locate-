@@ -1,3 +1,4 @@
+// Front end of index.html: live dual-array localization sphere, calibration and pipeline controls.
 const get = id => document.getElementById(id);
 const languageMenu = get("language");
 const languageKey = "sphere.language";

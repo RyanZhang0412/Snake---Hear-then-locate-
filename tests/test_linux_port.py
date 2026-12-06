@@ -1,3 +1,4 @@
+"""Tests for the Linux/Jetson port of stream.py (Wi-Fi credentials, platform paths)."""
 import os
 import subprocess
 import sys

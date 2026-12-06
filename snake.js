@@ -1,3 +1,4 @@
+// Front end of snake.html, the original 2D voice-controlled snake prototype.
 import { Contest, SnakeBoard } from "./game_rules.mjs";
 
 const byId = id => document.getElementById(id);

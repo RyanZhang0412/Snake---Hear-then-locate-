@@ -1,3 +1,4 @@
+"""Tests for the Wi-Fi UDP datagram format parsed in stream.py."""
 import unittest
 
 import numpy as np

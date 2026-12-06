@@ -1,3 +1,4 @@
+// Front end of multiplayer.html: renders the multiplayer 3D level and talks to multiplayer_app.py.
 import { Level, step, bodyPoints } from './snake3d.js';
 import { PLAYER_COLORS, makeMultiplayerWorld, applyControl, stopAll, ControlCursor, winners, describeStop, describeDiagnostics } from './multiplayer_rules.mjs';
 

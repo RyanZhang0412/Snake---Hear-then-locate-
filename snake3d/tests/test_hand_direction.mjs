@@ -1,3 +1,4 @@
+// Tests for hand_direction.js (line fit, angles, One-Euro filter). Run: node tests/test_hand_direction.mjs
 import { fitLine, handDirections, toAngles, OneEuro3, norm } from "../hand_direction.js";
 import assert from "assert";
 const close = (a, b, e = 1e-6) => a.every((v, i) => Math.abs(v - b[i]) < e);

@@ -1,3 +1,4 @@
+// 2D snake board and per-player direction contest used by snake.html (original 2D prototype).
 export const MAX_PLAYERS = 4;
 export const JOIN_MS = 340;
 export const CONTEST_MS = 1800;

@@ -1,3 +1,4 @@
+"""Tests that clap detection ignores room echoes."""
 from pathlib import Path
 import unittest
 

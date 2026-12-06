@@ -1,3 +1,4 @@
+"""Tests for mic_preview.py: recent-audio buffer and preview clips."""
 import base64
 from concurrent.futures import Future
 from io import BytesIO

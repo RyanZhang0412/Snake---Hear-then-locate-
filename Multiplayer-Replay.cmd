@@ -1,4 +1,5 @@
 @echo off
+rem Windows launcher: replay a recorded WAV through the multiplayer pipeline (drag a WAV onto this file).
 cd /d "%~dp0"
 if "%~1"=="" (
   echo Drag a PCM WAV recording onto this file, or run it with a recording path.

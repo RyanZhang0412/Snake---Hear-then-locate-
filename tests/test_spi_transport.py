@@ -1,3 +1,4 @@
+"""Tests for the SPI frame format (header, CRC) parsed in stream.py."""
 import struct
 import unittest
 import zlib

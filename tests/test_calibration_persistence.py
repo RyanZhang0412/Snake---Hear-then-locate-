@@ -1,3 +1,4 @@
+"""Tests that the inter-board calibration is saved and loaded correctly."""
 import json
 from pathlib import Path
 import tempfile

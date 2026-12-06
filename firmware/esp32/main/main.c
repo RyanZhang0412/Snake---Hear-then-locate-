@@ -1,3 +1,5 @@
+// ESP32 firmware: reads 8 channels (two XVF3800 boards) over I2S at 16 kHz, packs and compresses
+// the frames (wire_codec.h) and streams them to the Jetson over SPI (handshake on GPIO27) or Wi-Fi UDP.
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>

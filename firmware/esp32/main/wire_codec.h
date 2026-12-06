@@ -1,3 +1,4 @@
+// Lossless variable-length (zigzag + 7-bit) codec for the 32-bit audio words sent from the ESP32.
 #ifndef XVF_WIRE_CODEC_H
 #define XVF_WIRE_CODEC_H
 #include <stdint.h>
