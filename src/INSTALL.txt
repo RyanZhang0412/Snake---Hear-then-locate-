@@ -62,4 +62,7 @@ Rebuild a LiDAR level from a scan (run inside snake3d/)
     python3 map/export_level3d.py scene_1202_2001_raw.pcd --center 0 0 --side 10 \
         --view-voxel 0.003 --show 0.06 1.65 --wall-band 1.2 1.65 --play-h 1.6 \
         --solid-min-pts 8 --out levels/scene_1202
+  The Test-map point cloud (snake3d/data/*.pcd, 10 MB) and the slide figures in
+  snake3d/docs/slides/ are left out of the submission zip for size; they are in the
+  GitHub repository.
   How the scan is recorded and cleaned: snake3d/README.md.

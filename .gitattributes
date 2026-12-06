@@ -6,3 +6,6 @@
 # keep git housekeeping files out of the submission zip (git archive)
 .gitignore export-ignore
 .gitattributes export-ignore
+# too large for the 25 MB submission zip; still on GitHub
+src/snake3d/data/*.pcd export-ignore
+src/snake3d/docs/slides/** export-ignore
