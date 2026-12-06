@@ -1,6 +1,6 @@
 # Multiplayer Back End (`backend/multiplayer`)
 
-`python app.py --multiplayer` starts the Python multiplayer server (`backend/multiplayer_app.py`) and serves both `frontend/game.html` and `frontend/multiplayer.html`. For the faster C++ two-talker path used by Spoken Bond and live Duel on the Jetson, see [algorithms/native/README.md](../algorithms/native/README.md).
+`python app.py --multiplayer` starts `backend/multiplayer_app.py`, which serves both the main keyword-controlled game (`frontend/game.html`) and the earlier clap-and-replay test page (`frontend/multiplayer.html`). Live keyword Duel and Spoken Bond in `game.html` run through `backend/app.py` and `algorithms/native/xvf_core` (see [algorithms/native/README.md](../algorithms/native/README.md) and [ACOUSTIC_PROTOCOL.md](ACOUSTIC_PROTOCOL.md)). The sections below cover the Python `backend/multiplayer/` modules used by `multiplayer.html` and offline audio replay.
 
 ## Modes
 
@@ -41,7 +41,7 @@ python app.py --multiplayer --audio-file "recording.wav" --replay-azimuth 90
 
 On Windows you can drag a WAV file onto `hardware\windows\Multiplayer-Replay.cmd`. PCM WAV works with NumPy alone. Compressed files such as M4A or MP3 need `ffmpeg` and `ffprobe` on `PATH`.
 
-Azimuth `0` is forward, `90` is right, `180` is back, and `-90` is left (`--replay-elevation` sets the vertical angle). `mp_audio_file.py` finds sharp broadband attacks and feeds their RMS into the same 350 ms grouping logic, with `--replay-reference-rms` (default `0.12`) mapped to `1 m/s` before speed clamping. Keep the replay tab visible while playing so browser tab throttling does not pause audio playback.
+Azimuth `0` is forward, `90` is right, `180` is back, and `-90` is left (`--replay-elevation` sets the vertical angle). `mp_audio_file.py` finds sharp broadband attacks and feeds their RMS into the same 350 ms grouping logic, with `--replay-reference-rms` (default `0.12`) mapped to `1 m/s` before speed clamping. Between attacks the snake keeps its last heading and speed until the recording finishes. Keep the replay tab visible while playing so browser tab throttling does not pause audio playback.
 
 To inspect detected attacks or convert a recording to 16-bit WAV offline:
 
@@ -87,7 +87,7 @@ speed = min(max_speed, ||v||)
 
 With default `gain = 1`, `rms_reference = 0.02`, and `max_speed = 1.8 m/s`, a single clap at `rms = 0.02` gives `1.0 m/s`. `mp_bridge.py` swaps the first two axes to `[right, front, up]` for the browser.
 
-Sample timestamps group claps into 350 ms rounds, keeping only the strongest onset per player in that window. `advance_audio()` waits for the classifier watermark to pass the end of the 350 ms window before flushing, so processing jitter does not split simultaneous claps across two rounds. If the vector sum falls inside the dead zone (`max(0.03, 0.03 * total_weight)`) or below `1.5x` the combined uncertainty radius, the shared snake stops.
+Sample timestamps group claps into 350 ms rounds, keeping only the strongest onset per player in that window. `advance_audio()` waits for the classifier watermark to pass the end of the 350 ms window before flushing, so processing jitter does not split simultaneous claps across two rounds. If the fit is marked ambiguous, or if the vector sum falls inside the dead zone (`max(0.03, 0.03 * total_weight)`) or below `1.5x` the combined uncertainty radius, the shared snake stops.
 
 ## How Python keyword routing works
 

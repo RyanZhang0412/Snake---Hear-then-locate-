@@ -57,7 +57,7 @@ Standard GCC-PHAT collapses all frequencies into one correlation curve per mic p
 
 At each frequency bin, a ridge-regularized least-squares solve over both steering vectors keeps one talker and nulls the other. Each separated stream runs on its own Vosk thread, and when a new beam opens it replays the last 0.64 s of buffered audio so the start of a word is preserved.
 
-Two-talker separation runs in the C++ pipeline during Duel (and Spoken Bond) once vertical calibration is loaded. Uncheck **separate two talkers** in the game panel or send `{"type":"set_multi_source","enabled":false}` to turn it off (`multi 0` on `xvf_core` stdin).
+Two-talker separation runs in the C++ pipeline during Duel (and Spoken Bond) once vertical calibration is loaded. `app.py` applies a 0.6 s per-player cooldown in Duel so a repeated partial or cross-beam echo does not trigger twice. Uncheck **separate two talkers** in the game panel or send `{"type":"set_multi_source","enabled":false}` to turn separation off (`multi 0` on `xvf_core` stdin).
 
 Offline test from `src/` with two simulated voices and a wall reflection:
 
@@ -83,7 +83,7 @@ Sending `calibrate` on `xvf_core` stdin emits `{"t":"vote","offset":x}` on each 
 
 ## Spoken Bond
 
-In Spoken Bond on the C++ pipeline, both players say **"snake"** within 0.5 s. Each separated hit pushes along its speaker's beam weighted by peak pre-AGC RMS over the last 0.5 s. `app.py` combines the vectors and drops cross-beam leakage (a hit on the other output within 0.6 s below 35% of the louder stream's RMS). If the combined vector is under 25% of total weight, the two directions cancel and the snake keeps its current heading.
+In Spoken Bond on the C++ pipeline, both players say **"snake"** within 0.5 s. Each separated hit pushes along its speaker's beam weighted by peak pre-AGC RMS over the last 0.5 s, and a speaker repeating `"snake"` within 35 degrees replaces their own earlier entry. `app.py` combines the vectors and drops cross-beam leakage (a hit on the other output within 0.6 s below 35% of the louder stream's RMS). If the combined vector is under 25% of total weight, the two directions cancel and the snake keeps its current heading.
 
 ### Optional registered directions
 

@@ -2,7 +2,8 @@
 
 Sparse claps use a regularized complex waveform fit across the 8 mics, and
 heavier overlaps fall back to a nonnegative spatial-covariance fit across four
-frequency bands (1 to 6.5 kHz). Force scales linearly with raw int32 RMS.
+frequency bands (1 to 6.5 kHz). Force scales linearly with full-scale
+normalized RMS (0 to 1).
 """
 from itertools import combinations
 import math
