@@ -2,7 +2,6 @@
 import ctypes
 from ctypes import wintypes as wt
 import xml.etree.ElementTree as ET
-from uuid import UUID
 
 class GUID(ctypes.Structure):
     _fields_=[('Data1',wt.DWORD),('Data2',wt.WORD),('Data3',wt.WORD),('Data4',ctypes.c_ubyte*8)]

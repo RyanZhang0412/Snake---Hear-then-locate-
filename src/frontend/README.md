@@ -37,7 +37,7 @@ static server and a browser with WebGL2. Allow camera access when the browser as
   pointing slightly towards the screen. If the snake drifts forward while you point sideways, raise it to about 0.2.
 
 For a direct link to a solo keyboard game, use `game.html?players=1&input=keyboard&start=1`.
-The single-player `index.html` also accepts `?mode=camera|audio|keyboard`, `?pellets=N`, `?level=levels/<name>/`, `?bias=0.2`,
+Other URL options: `?map=test|school`, `?pellets=N`, `?level=levels/<name>/`, `?bias=0.2`,
 `?audio=ws://host:port`, `?camera=<part of the camera name>`. IR / Windows Hello cameras are skipped automatically.
 
 ## Modes
@@ -52,6 +52,8 @@ Audio protocol for the mic-array program: **[AUDIO_API.md](AUDIO_API.md)**. `too
 runnable, stdlib-only reference sender. For two players, open the game menu and choose Duel or Bond.
 
 ## How the map is made
+
+The map tools and levels live in `../mapping/`; run these commands from there.
 
 ```
 rosbag (Mid-360 + Point-LIO)  --map/export_scene.py-->  data/scene_0807_20-40s.pcd  --map/export_level3d.py-->  levels/hall_0807/
@@ -84,14 +86,14 @@ Python needs `numpy scipy open3d matplotlib`, plus `rosbags` for `export_scene.p
 | Path | What |
 |---|---|
 | `game.html` | main game and start menu for solo, Duel, and Bond play |
-| `index.html` | single-player game with a fixed camera and input mode controls |
+| `game.css`, `game.js` | style and logic of `game.html` |
 | `snake3d.js` | game engine, DOM-free: flight, turning, voxel collision with sliding, food, pellets, growth |
 | `hand_tracker.js` | webcam + MediaPipe Hand Landmarker setup; skips IR cameras |
 | `hand_direction.js` | hand → 3D direction: index-finger line fit, wrist → middle knuckle, palm normal, One Euro filter |
 | `hand3d.html` | hand direction bench: 3D view, direction map, sample recording |
-| `levels/hall_0807/` | the level: an 11.2 m square of the hall, 15 food objects |
-| `map/` | rosbag → PCD → level |
-| `data/` | the source point cloud |
+| `../mapping/levels/` | the levels: `hall_0807` (Test, 11.2 m square of the hall) and `scene_1202` (School) |
+| `../mapping/map/` | rosbag → PCD → level |
+| `../mapping/data/` | the source point cloud |
 | `tests/` | `node tests/test_snake3d.mjs`, `node tests/test_hand_direction.mjs` |
 | `tools/` | `fetch_vendor.sh` (MediaPipe), `fake_audio_server.py` (audio test sender) |
 

@@ -67,12 +67,14 @@ Folder layout (run commands from this src/ folder)
                          and demo sender.
 
   frontend/              Browser game and camera hand tracking
-    game.html            Main game (Solo, Duel, Bond with mic, camera, keyboard).
+    game.html            Main game (Solo, Duel, Bond with mic, camera, keyboard);
+                         style in game.css, logic in game.js.
     snake3d.js           DOM-free 3D snake movement and collision rules.
     multiplayer_rules.mjs
                          Multi-snake spawn placement and control helpers.
     hand_tracker.js, hand_direction.js  Webcam finger-pointing input.
-    school.html, test.html, index.html, hand3d.html, run.sh, tools/, tests/.
+    hand3d.html/.css/.js Bench page for the finger-direction estimate.
+    school.html, test.html, run.sh, tools/, tests/.
 
   mapping/               LiDAR room scans and exported levels
     map/                 export_scene.py, export_level3d.py, floor.py.

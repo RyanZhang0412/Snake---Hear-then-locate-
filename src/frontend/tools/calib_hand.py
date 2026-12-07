@@ -9,7 +9,7 @@ Model: d' = normalize(W d + b), fitted by least squares. 'region' uses two (W, b
 away from the screen (|d_z| > tau on the measured direction), one for sideways; tau is chosen on training data.
 Split: with 2+ files, the last file is the test set; with one file, the last 40% of each direction (in time).
 """
-import argparse, json, sys
+import argparse, json
 from pathlib import Path
 import numpy as np
 

@@ -1,0 +1,22 @@
+/* Styles for hand3d.html. */
+  body { margin: 0; background: #14161b; color: #ddd; font: 13px/1.45 system-ui, sans-serif; }
+  .row { display: flex; gap: 10px; padding: 10px 10px 0; align-items: flex-start; }
+  .panel { display: flex; gap: 10px; padding: 10px; align-items: flex-start; flex-wrap: wrap; }
+  .card { background: #1b1e25; border-radius: 8px; padding: 10px; }
+  .card h2 { font-size: 13px; margin: 0 0 6px; color: #fff; font-weight: 600; }
+  .card .sub { color: #8a8f99; font-size: 11px; margin-bottom: 6px; max-width: 360px; }
+  canvas { display: block; border-radius: 6px; background: #0e1014; }
+  #cam { width: 420px; height: 315px; }
+  #v3d, #map { width: 340px; height: 340px; cursor: grab; }
+  #map { cursor: default; }
+  video { display: none; }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; white-space: pre; }
+  .big { font-size: 22px; color: #fff; font-family: ui-monospace, Consolas, monospace; }
+  label { margin-right: 10px; }
+  table { border-collapse: collapse; } td { padding: 1px 8px 1px 0; }
+  kbd { background: #2a2e38; border-radius: 3px; padding: 0 5px; font-size: 11px; }
+  tr.rec td { color: #ff6b6b; font-weight: bold; }
+  button { background: #2a2e38; color: #ddd; border: 0; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+  #err { color: #f77; }
+.card.wide { width: 420px; }
+.gap { margin-top: 6px; }

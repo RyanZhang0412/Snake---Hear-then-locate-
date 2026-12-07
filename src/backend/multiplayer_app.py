@@ -4,8 +4,6 @@ Demo: python multiplayer_app.py
 Live: python multiplayer_app.py --live --speech-model models/vosk-model-small-en-us-0.15
 """
 import argparse
-import base64
-import hashlib
 from http.server import ThreadingHTTPServer
 import json
 import mimetypes
@@ -261,19 +259,11 @@ def multiplayer_handler_for(engine):
 
     class MultiplayerHandler(base):
         def send_content(self, data, media, code=200):
-            # Authorize exact SHA-256 hashes for inline scripts and styles on the 3D game pages.
-            original_pages = {"/snake3d/index.html", "/snake3d/hand3d.html", "/snake3d/game.html"}
-            if urlsplit(self.path).path not in original_pages or "text/html" not in media:
+            # The game pages need a WebSocket to the acoustic feed (another port) and MediaPipe (wasm and
+            # blob workers); every other page keeps the stricter default policy.
+            game_pages = {"/snake3d/hand3d.html", "/snake3d/game.html"}
+            if urlsplit(self.path).path not in game_pages or "text/html" not in media:
                 return super().send_content(data, media, code)
-            allowed = {"script": [], "style": []}
-            html = data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
-            for match in re.finditer(r"<(script|style)\b([^>]*)>(.*?)</\1\s*>",
-                                     html, re.I | re.S):
-                kind, attributes, body = match.groups()
-                if kind.lower() == "script" and re.search(r"\bsrc\s*=", attributes, re.I):
-                    continue
-                digest = base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode()
-                allowed[kind.lower()].append("'sha256-" + digest + "'")
             connect_sources = ["'self'", "ws://localhost:*", "ws://127.0.0.1:*"]
             host_header = (self.headers.get("Host") or "").strip()
             host_only = host_header.rsplit(":", 1)[0] if ":" in host_header and not host_header.endswith("]") else host_header
@@ -282,8 +272,7 @@ def multiplayer_handler_for(engine):
             policy = ("default-src 'self'; img-src 'self' data:; media-src 'self' blob:; "
                       "frame-ancestors 'none'; worker-src 'self' blob:; "
                       "connect-src " + " ".join(connect_sources) + "; "
-                      "script-src 'self' 'wasm-unsafe-eval' " + " ".join(allowed["script"]) +
-                      "; style-src 'self' " + " ".join(allowed["style"]))
+                      "script-src 'self' 'wasm-unsafe-eval'; style-src 'self'")
             self.send_response(code)
             self.send_header("Content-Type", media)
             self.send_header("Content-Length", str(len(data)))

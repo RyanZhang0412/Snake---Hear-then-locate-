@@ -1,7 +1,5 @@
 """Local HTTP integration tests with simulated voice input, no hardware required."""
 from http.server import ThreadingHTTPServer
-import base64
-import hashlib
 import json
 from pathlib import Path
 import re
@@ -65,21 +63,15 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(document, (ROOT / "hardware" / "web" / "index.html").read_bytes())
 
-    def test_3d_game_inline_modules_are_allowed_by_exact_hashes(self):
-        for path in ("/snake3d/index.html", "/snake3d/hand3d.html", "/snake3d/game.html"):
+    def test_3d_game_pages_have_no_inline_code_and_a_strict_policy(self):
+        for path in ("/snake3d/hand3d.html", "/snake3d/game.html"):
             code, document, headers = self.request(path)
             self.assertEqual(code, 200)
             self.assertEqual(document, (ROOT / "frontend" / path[len("/snake3d/"):]).read_bytes())
             policy = headers["Content-Security-Policy"]
             self.assertNotIn("'unsafe-inline'", policy)
-            normalized = document.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            matches = re.findall(rb"<(script|style)\b([^>]*)>(.*?)</\1\s*>", normalized, re.I | re.S)
-            self.assertTrue(matches)
-            for kind, attrs, body in matches:
-                if kind.lower() == b"script" and re.search(rb"\bsrc\s*=", attrs, re.I):
-                    continue
-                expected = base64.b64encode(hashlib.sha256(body).digest()).decode()
-                self.assertIn("'sha256-" + expected + "'", policy)
+            self.assertIn("'wasm-unsafe-eval'", policy)
+            self.assertIsNone(re.search(rb"<script(?![^>]*\bsrc=)[^>]*>|<style\b|\bstyle=", document, re.I))
 
     def test_demo_bond_reaches_event_feed_and_exact_cancellation_stops(self):
         cursor = self.request("/api/mp/events")[1]["cursor"]

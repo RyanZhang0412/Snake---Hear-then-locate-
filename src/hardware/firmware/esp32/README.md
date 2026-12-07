@@ -14,7 +14,7 @@ The host configures it over USB serial at 115200 baud.
 | SDA / SCL | GPIO32 / GPIO33 | | control |
 | GND | GND | GND | GND |
 
-SPI to the Jetson: see `../../INSTALL.txt`. XVF3800 firmware: upper board Seeed I2S master 1.0.9
+SPI to the Jetson: see `../../../INSTALL.txt`. XVF3800 firmware: upper board Seeed I2S master 1.0.9
 (`inthost-lr48-sqr-i2c`), lower board XMOS I2S slave 3.2.1 (`intdev-lr48-sqr-i2c`), from
 [Seeed](https://github.com/respeaker/reSpeaker_XVF3800_USB_4MIC_ARRAY/tree/master/xmos_firmwares/i2s).
 

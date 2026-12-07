@@ -1,5 +1,4 @@
-"""Compatibility launcher for backend.multiplayer_app (run: cd src && python multiplayer_app.py)."""
-from backend.multiplayer_app import *  # noqa: F401,F403
+"""Launcher for backend/multiplayer_app.py (run: cd src && python multiplayer_app.py)."""
 from backend.multiplayer_app import main
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stand-in for the mic-array program: a tiny WebSocket server (stdlib only) that streams audio-mode
-messages to the game (index.html). Use it to test audio mode, and as a reference for the real sender (AUDIO_API.md).
+messages to the game (game.html). Use it to test audio mode, and as a reference for the real sender (AUDIO_API.md).
 
   python3 tools/fake_audio_server.py [--port 8765] [--hz 20] [--players 2]
   then open  http://localhost:8000/?mode=audio&audio=ws://localhost:8765

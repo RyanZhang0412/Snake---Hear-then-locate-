@@ -1,6 +1,5 @@
 """Local browser interface for the dual XVF3800 array."""
 import argparse
-from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -9,7 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 import webbrowser
 
 import numpy as np
@@ -19,7 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hardware.transport.acoustic_ws import AcousticFeedServer, build_acoustic_frame, resolve_mode
-from algorithms.localization.localize import Localizer, RATE, pcm_levels
+from algorithms.localization.localize import Localizer, pcm_levels
 from hardware.transport.mic_preview import RecentAudio, preview_pair
 from hardware.speech.speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
 from hardware.transport.stream import prepare_esp, prepare_esp_spi, receive, receive_spi
@@ -443,7 +442,6 @@ class Engine:
             self.last_audio = now
             if self.deadline and now >= self.deadline:
                 self.finish_reference()
-            sensitivity = self.state["sensitivity"]
             active = self.activity.update(
                 levels, learn=not self.deadline,
                 continuing=now - self.last_direction < self.tracker.expiry,
@@ -813,9 +811,7 @@ class Engine:
         try:
             if getattr(args, "spi", False):
                 link = prepare_esp_spi(
-                    args.serial, lambda status: self.update(status=status), self.capture_stop,
-                    compact=self.state["transport_format"] == "pcm16",
-                )
+                    args.serial, lambda status: self.update(status=status), self.capture_stop)
                 self.update(status="Waiting for ESP32 SPI audio")
                 receive_spi(
                     link, self.capture_stop, self.on_window, self.signal_status, self.reset_reference,

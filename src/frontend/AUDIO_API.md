@@ -1,6 +1,6 @@
 # Audio mode: how the mic-array program steers the snake
 
-The game (`index.html`) has an **Audio** mode. In it the snake's direction comes from the sound direction, and its
+The game (`game.html`) has an **Audio** mode. In it the snake's direction comes from the sound direction, and its
 speed comes from how loud the sound is. Your program only has to send small JSON messages.
 
 ## Connect

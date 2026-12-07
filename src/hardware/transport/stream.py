@@ -10,7 +10,6 @@ import sys
 import threading
 import time
 import zlib
-from pathlib import Path
 
 import numpy as np
 
@@ -352,7 +351,7 @@ def _open_esp_serial(port):
     return link
 
 
-def prepare_esp_spi(port, status, cancelled, compact=True):
+def prepare_esp_spi(port, status, cancelled):
     """Initialize both XVF3800 boards and enable SPI Slave audio without Wi-Fi."""
     status("Checking the ESP32 and both microphone boards")
     link = _open_esp_serial(port)

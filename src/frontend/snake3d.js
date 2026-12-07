@@ -1,4 +1,4 @@
-// Continuous 3D snake engine for the game (index.html). No DOM, so it runs in node tests.
+// Continuous 3D snake engine for the game (game.html). No DOM, so it runs in node tests.
 // Game frame: metres, x = right, y = forward (away from the fixed camera), z = up.
 // A world holds any number of snakes (multiplayer later); each is steered by a target direction and a speed.
 

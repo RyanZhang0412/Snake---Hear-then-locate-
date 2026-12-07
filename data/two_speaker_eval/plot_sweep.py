@@ -1,5 +1,5 @@
 """Plots sweep.json -> fig_two_speaker_detection.png (report Figure).  Run: python plot_sweep.py"""
-import json, numpy as np, collections, matplotlib
+import json, numpy as np, matplotlib
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 matplotlib.use("Agg"); import matplotlib.pyplot as plt

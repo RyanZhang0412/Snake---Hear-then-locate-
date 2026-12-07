@@ -4,10 +4,11 @@ Data supporting the report
 two_speaker_eval/
   Evaluation of two people speaking at the same time (report Section 5.2).
   sweep.py       144 simulated trials through the real C++ two-speaker stage
-                 (src/native/xvf_core --multitest): angle between speakers
-                 15-180 deg, second speaker 0/-6/-12 dB, wall reflection
-                 0.4/0.8. Needs the two test clips 0.wav and 1.wav from the
-                 sherpa-onnx KWS model package in two_speaker_eval/wavs/.
+                 (src/algorithms/native/xvf_core --multitest): angle
+                 between speakers 15-180 deg, second speaker 0/-6/-12 dB,
+                 wall reflection 0.4/0.8. Needs the two test clips 0.wav and
+                 1.wav from the sherpa-onnx KWS model package in
+                 two_speaker_eval/wavs/.
   sweep.json     raw results, one row per trial (fraction of overlap time
                  with both / one / no speaker detected)
   diag.py        classifies why a speaker was missed (wall reflection vs. no
