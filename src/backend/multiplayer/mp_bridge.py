@@ -1,8 +1,4 @@
-"""Session state and event queue for cooperative claps and keyword-steered snakes.
-
-Groups live clap onsets by sample index and flushes each 350 ms batch once the
-classifier watermark moves past the batch end (or by wall clock in demo mode).
-"""
+"""Session state and event queue for Spoken Bond and keyword-steered snakes."""
 from collections import deque
 from copy import deepcopy
 import json
@@ -13,7 +9,6 @@ import threading
 import time
 import uuid
 
-from algorithms.localization.localize import RATE
 from backend.multiplayer.multiplayer_core import combine_vectors, direction_vector
 from backend.multiplayer.multiplayer_speech import KeywordRouter
 
@@ -73,9 +68,9 @@ def validate_config(value):
                     raise ValueError("a registration needs azimuth as well as elevation")
     coop = config["cooperative"]
     for key, default, lo, hi in (
-        ("batch_ms", 350, 50, 1500), ("rms_reference", .02, 1e-6, 1),
+        ("batch_ms", 500, 50, 1500), ("rms_reference", .02, 1e-6, 1),
         ("max_speed", 1.8, .05, 1.8), ("dead_zone", .03, .0001, .5),
-        ("registration_seconds", 12, 3, 60), ("minimum_separation_deg", 12, 1, 90),
+        ("minimum_separation_deg", 12, 1, 90),
     ):
         coop[key] = number(coop.get(key, default), key, lo, hi)
     comp = config["competitive"]
@@ -85,13 +80,11 @@ def validate_config(value):
     ):
         comp[key] = number(comp.get(key, default), key, lo, hi)
     KeywordRouter(comp["players"], comp["min_confidence"])
-    if not isinstance(config.get("estimator", {}), dict):
-        raise ValueError("estimator settings must be an object")
     return config
 
 
 class MultiplayerBridge:
-    """Own one game session, fixed registrations and a bounded event stream."""
+    """Own one game session, player directions, and a bounded event stream."""
 
     def __init__(self, config, input_mode="demo", clock=time.monotonic):
         if input_mode not in ("demo", "live"):
@@ -103,7 +96,6 @@ class MultiplayerBridge:
         self.mode = self.config["mode"]
         self.rosters = {mode: deepcopy(self.config[mode]["players"]) for mode in MODES}
         if input_mode == "demo":
-            # Default demo layout: space players evenly around the circle.
             players = self.rosters["cooperative"]
             for index, player in enumerate(players):
                 if player.get("azimuth") is None:
@@ -118,11 +110,6 @@ class MultiplayerBridge:
         self.cursor = 0
         self.events = deque(maxlen=256)
         self.controls = {}
-        self.pending = {}
-        self.pending_sample = None
-        self.pending_deadline = None
-        self.registration = None
-        self.last_clap_sample = None
         self.last_keyword = {}
         self.diagnostics = {}
         self.status = "Demo input ready." if input_mode == "demo" else "Waiting for live audio."
@@ -154,10 +141,6 @@ class MultiplayerBridge:
         self.epoch = uuid.uuid4().hex
         self.events.clear()
         self.controls.clear()
-        self.pending.clear()
-        self.pending_sample = self.pending_deadline = None
-        self.registration = None
-        self.last_clap_sample = None
         self.last_keyword.clear()
         self.diagnostics = {}
         ids = ["shared"] if self.mode == "cooperative" else [
@@ -176,21 +159,8 @@ class MultiplayerBridge:
         with self.lock:
             self.mode = mode
             self._new_session()
-            self.status = ("Clap along registered directions." if mode == "cooperative"
-                           else "Say your own keyword, one player at a time.")
-
-    def arm_registration(self, player_id):
-        with self.lock:
-            if self.input_mode != "live" or self.mode != "cooperative":
-                raise ValueError("live registration is available in cooperative live mode")
-            self._player(player_id)
-            self.stop_all("registration")
-            self.registration = {
-                "player_id": player_id,
-                "deadline": self.clock() + self.config["cooperative"]["registration_seconds"],
-                "token": uuid.uuid4().hex,
-            }
-            self.status = f"{player_id}: clap once by yourself to register."
+            self.status = ("Say snake together to steer the shared snake." if mode == "cooperative"
+                           else "Say your own keyword to steer your snake.")
 
     def _register(self, player_id, azimuth, elevation, source):
         player = self._player(player_id)
@@ -203,11 +173,8 @@ class MultiplayerBridge:
             other_vector = direction_vector(other["azimuth"], other.get("elevation") or 0.)
             cosine = sum(float(a) * float(b) for a, b in zip(vector, other_vector))
             if cosine > math.cos(math.radians(separation)):
-                raise ValueError(f"Direction too close to {other['id']}; stand farther apart.")
+                raise ValueError(f"Direction too close to {other['id']}. Stand farther apart.")
         player.update(azimuth=azimuth, elevation=elevation, registration_source=source)
-        self.registration = None
-        self.pending.clear()
-        self.pending_sample = self.pending_deadline = None
         self.status = f"{player_id} registered at {azimuth:.0f} degrees."
 
     def register_demo(self, player_id, azimuth, elevation=0.):
@@ -221,35 +188,14 @@ class MultiplayerBridge:
         with self.lock:
             self._register(player_id, azimuth, elevation, "manual")
 
-    def register_live_estimate(self, estimate, *, expected_epoch=None, registration_token=None):
-        with self.lock:
-            self.tick()
-            if expected_epoch is not None and self.epoch != expected_epoch:
-                return False
-            if self.registration is None:
-                return False
-            if registration_token is not None and self.registration["token"] != registration_token:
-                return False
-            if (not isinstance(estimate, dict) or estimate.get("azimuth") is None
-                    or estimate.get("score", 0) < .28):
-                self.status = "Registration uncertain. One person should clap again."
-                return False
-            try:
-                self._register(self.registration["player_id"], estimate["azimuth"],
-                               estimate.get("elevation"), "clap")
-            except ValueError as exc:
-                self.status = str(exc)
-                return False
-            return True
-
     def _checked_contributions(self, contributions):
         if not isinstance(contributions, list) or len(contributions) > 10:
-            raise ValueError("claps must be a list of up to ten player contributions")
+            raise ValueError("bond voices must be a list of up to ten player contributions")
         registered = {player["id"] for player in self.registrations()}
         checked = []
         for item in contributions:
             if not isinstance(item, dict) or item.get("player_id") not in registered:
-                raise ValueError("clap contribution needs a registered player_id")
+                raise ValueError("voice contribution needs a registered player_id")
             rms = number(item.get("rms"), "rms", 0, 1)
             contribution = {"player_id": item["player_id"], "rms": rms}
             if "rms_uncertainty" in item:
@@ -262,14 +208,27 @@ class MultiplayerBridge:
 
     def _combine(self, contributions, source):
         coop = self.config["cooperative"]
-        mixed = combine_vectors(contributions, self.registrations(),
+        regs = self.registrations()
+        by_id = {p["id"]: p for p in regs}
+        mixed = combine_vectors(contributions, regs,
                                 rms_reference=coop["rms_reference"],
                                 max_speed=coop["max_speed"], dead_zone=coop["dead_zone"])
+        total_weight = sum(item["weight"] for item in mixed["contributors"]) or 1.
+        enriched = []
+        for item in mixed["contributors"]:
+            reg = by_id.get(item["player_id"], {})
+            enriched.append({
+                **item,
+                "keyword": "snake",
+                "azimuth": round(float(reg.get("azimuth") or 0.), 1),
+                "elevation": round(float(reg.get("elevation") or 0.), 1),
+                "share": round(item["weight"] / total_weight, 3),
+            })
         # Localizer uses [front, right, up], while the browser expects [right, front, up].
         d = mixed["dir"] if mixed["dir"] is not None else [0., 0., 0.]
         event = self._publish(
             "shared", [d[1], d[0], d[2]], mixed["speed"], stop=mixed["stop"],
-            source=source, contributors=mixed["contributors"],
+            source=source, contributors=enriched,
             resultant=[float(v) for v in mixed["vector"]],
             magnitude=float(mixed["magnitude"]),
             stop_reason=mixed.get("stop_reason"), uncertainty=mixed.get("uncertainty", 0.),
@@ -277,76 +236,12 @@ class MultiplayerBridge:
         if event["stop"]:
             self.status = {
                 "uncertain_resultant": "Resultant uncertain: shared snake stopped.",
-                "quiet": "No active clap contribution: shared snake stopped.",
-                "cancelled": "Vectors cancel: shared snake stopped.",
+                "quiet": "No active voice contribution: shared snake stopped.",
+                "cancelled": "Voices cancel: shared snake stopped.",
             }.get(event["stop_reason"], "Shared snake stopped.")
         else:
-            self.status = f"Combined {len(mixed['contributors'])} registered player(s)."
+            self.status = f"Combined {len(enriched)} player voice(s)."
         return event
-
-    def receive_claps(self, contributions, sample, diagnostics=None, *, expected_epoch=None,
-                      wait_for_watermark=False):
-        """Record clap contributions for ``sample``, keeping each player's peak in the batch."""
-        with self.lock:
-            if expected_epoch is not None and self.epoch != expected_epoch:
-                return
-            if self.mode != "cooperative" or self.registration is not None:
-                return
-            if self.last_clap_sample is not None and sample <= self.last_clap_sample:
-                return
-            checked = self._checked_contributions(contributions)
-            self.last_clap_sample = sample
-            self.diagnostics = deepcopy(diagnostics or {})
-            if not checked:
-                if self.diagnostics.get("ambiguous"):
-                    self.pending.clear()
-                    self.pending_sample = self.pending_deadline = None
-                    self._publish("shared", [0, 0, 0], 0, stop=True,
-                                  source="live-claps", stop_reason="uncertain_resultant")
-                    self.status = "Player contributions uncertain: shared snake stopped."
-                else:
-                    self.status = "Clap received, but no registered player could be identified."
-                return
-            seconds = self.config["cooperative"]["batch_ms"] / 1000
-            batch_samples = round(seconds * RATE)
-            if self.pending_sample is not None and sample - self.pending_sample > batch_samples:
-                self._flush()
-            if self.pending_sample is None:
-                self.pending_sample = sample
-                # Onset classification runs in hops and can finish slightly late, so
-                # live batches close on the processed-sample watermark rather than a timer.
-                self.pending_deadline = None if wait_for_watermark else self.clock() + seconds
-            for item in checked:
-                player_id = item["player_id"]
-                previous = self.pending.get(player_id)
-                if previous is None or item["rms"] > previous["rms"]:
-                    self.pending[player_id] = item
-
-    def advance_audio(self, processed_sample, *, expected_epoch=None):
-        """All eligible onset callbacks through this sample have been delivered."""
-        with self.lock:
-            if expected_epoch is not None and self.epoch != expected_epoch:
-                return
-            if self.pending_sample is None or self.pending_deadline is not None:
-                return
-            batch_samples = round(self.config["cooperative"]["batch_ms"] * RATE / 1000)
-            if processed_sample >= self.pending_sample + batch_samples:
-                self._flush()
-
-    def _flush(self):
-        if self.pending:
-            self._combine(list(self.pending.values()), "live-claps")
-        self.pending.clear()
-        self.pending_sample = self.pending_deadline = None
-
-    def tick(self):
-        with self.lock:
-            now = self.clock()
-            if self.registration is not None and now >= self.registration["deadline"]:
-                self.registration = None
-                self.status = "Registration timed out. Select that player and clap again."
-            if self.pending_deadline is not None and now >= self.pending_deadline:
-                self._flush()
 
     def receive_keyword(self, result, *, expected_epoch=None):
         with self.lock:
@@ -387,11 +282,11 @@ class MultiplayerBridge:
                 raise ValueError("demo injection is disabled during live capture")
             if not isinstance(request, dict):
                 raise ValueError("expected a demo input object")
-            if request.get("type") == "claps":
+            if request.get("type") == "bond":
                 if self.mode != "cooperative":
-                    raise ValueError("clap vectors require cooperative mode")
+                    raise ValueError("bond vectors require cooperative mode")
                 checked = self._checked_contributions(request.get("players"))
-                return self._combine(checked, "demo-claps")
+                return self._combine(checked, "demo-bond")
             if request.get("type") == "keyword":
                 if self.mode != "competitive":
                     raise ValueError("keywords require competitive mode")
@@ -408,12 +303,10 @@ class MultiplayerBridge:
                 result["direction"] = {"azimuth": request.get("azimuth"),
                                        "elevation": request.get("elevation", 0.)}
                 return self.receive_keyword(result)
-            raise ValueError("demo type must be claps or keyword")
+            raise ValueError("demo type must be bond or keyword")
 
     def stop_all(self, source="stop"):
         with self.lock:
-            self.pending.clear()
-            self.pending_sample = self.pending_deadline = None
             ids = ["shared"] if self.mode == "cooperative" else [
                 player["id"] for player in self.rosters["competitive"]]
             for snake_id in ids:
@@ -427,7 +320,6 @@ class MultiplayerBridge:
 
     def snapshot(self):
         with self.lock:
-            self.tick()
             players = deepcopy(self.rosters[self.mode])
             for player in players:
                 player["registered"] = (player.get("azimuth") is not None
@@ -435,17 +327,16 @@ class MultiplayerBridge:
             return {
                 "mode": self.mode, "input_mode": self.input_mode, "epoch": self.epoch,
                 "players": players, "status": self.status, "cursor": self.cursor,
-                "registration": deepcopy(self.registration),
                 "diagnostics": deepcopy(self.diagnostics),
                 "registered_count": len(self.registrations()),
                 "batch_ms": self.config["cooperative"]["batch_ms"],
                 "rms_reference": self.config["cooperative"]["rms_reference"],
                 "max_speed": self.config["cooperative"]["max_speed"],
+                "keywords": {p["id"]: p["keyword"] for p in self.rosters["competitive"]},
             }
 
     def read_events(self, after=None):
         with self.lock:
-            self.tick()
             if after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0):
                 raise ValueError("after must be a nonnegative integer")
             oldest = self.events[0]["id"] if self.events else self.cursor + 1

@@ -86,7 +86,7 @@ export function describeStop(event) {
   if (event.source === 'disconnect') return 'Audio stopped. Snakes are held in place.';
   if (event.source === 'speech-error') return 'Voice input stopped. Snakes are held in place.';
   if (event.stop_reason === 'uncertain_resultant') return 'The resultant is too uncertain to steer reliably. The shared snake is stopped.';
-  if (event.stop_reason === 'quiet') return 'No active clap contribution. The shared snake is stopped.';
+  if (event.stop_reason === 'quiet') return 'No active voice contribution. The shared snake is stopped.';
   if (event.stop_reason === 'cancelled') return 'The opposing contributions cancel within the dead zone. The shared snake is stopped.';
   return 'Snake stopped. Waiting for the next control event.';
 }
@@ -96,8 +96,8 @@ export function describeDiagnostics(diagnostics) {
   if (!diagnostics || typeof diagnostics !== 'object') return '';
   const reasons = {
     no_registered_players: 'Register player directions before playing.',
-    quiet: 'The input is below the clap activity threshold.',
-    below_noise_floor: 'The clap could not be distinguished from the noise floor.',
+    quiet: 'The input is below the voice activity threshold.',
+    below_noise_floor: 'The voice could not be distinguished from the noise floor.',
     insufficient_spatial_evidence: 'Player contributions could not be distinguished reliably.',
     no_reliable_registered_source: 'No registered player could be identified reliably.',
   };

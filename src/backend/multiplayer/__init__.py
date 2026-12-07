@@ -1,1 +1,1 @@
-"""Multiplayer back end: player roster and keyword routing, clap-based Bond, audio replay and demo senders."""
+"""Multiplayer back end: player roster, keyword routing, Bond vector sum, and demo senders."""

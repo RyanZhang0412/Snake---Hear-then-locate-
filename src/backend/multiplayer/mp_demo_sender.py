@@ -1,4 +1,4 @@
-"""Send explicit simulated controls to multiplayer_app.py in demo mode."""
+"""Send simulated Spoken Bond or Duel keyword controls to multiplayer_app.py in demo mode."""
 import argparse
 import json
 from urllib.request import Request, urlopen
@@ -15,8 +15,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:8000")
     commands = parser.add_subparsers(dest="command", required=True)
-    clap = commands.add_parser("claps", help="send one simultaneous batch, e.g. p1=.02 p6=.02")
-    clap.add_argument("players", nargs="+", metavar="PLAYER=RMS")
+    bond = commands.add_parser("bond", help="send one simultaneous Spoken Bond batch, e.g. p1=.02 p6=.02")
+    bond.add_argument("players", nargs="+", metavar="PLAYER=RMS")
     keyword = commands.add_parser("keyword", help="steer the snake owning a unique keyword")
     keyword.add_argument("word")
     keyword.add_argument("--azimuth", type=float, default=90)
@@ -25,7 +25,7 @@ def main():
     args = parser.parse_args()
     if args.command == "reset":
         result = post(args.url, "/api/mp/reset", {})
-    elif args.command == "claps":
+    elif args.command == "bond":
         players = []
         try:
             for value in args.players:
@@ -33,7 +33,7 @@ def main():
                 players.append({"player_id": key, "rms": float(rms)})
         except (ValueError, TypeError):
             parser.error("Use PLAYER=RMS, for example p1=.02 p6=.02")
-        result = post(args.url, "/api/mp/demo", {"type": "claps", "players": players})
+        result = post(args.url, "/api/mp/demo", {"type": "bond", "players": players})
     else:
         result = post(args.url, "/api/mp/demo", {
             "type": "keyword", "keyword": args.word,

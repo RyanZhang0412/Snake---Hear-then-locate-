@@ -14,7 +14,7 @@
     <header class="masthead">
       <h1>Dual-array sound localization</h1>
       <div class="header-controls">
-        <a id="multiplayer-link" class="mode" href="/multiplayer" hidden>Open multiplayer</a>
+        <a id="game-link" class="mode" href="/game" hidden>Open game</a>
         <div class="mode" id="mode">Connecting…</div>
       </div>
     </header>
@@ -39,10 +39,10 @@
             <p>0° is horizontal. Positive angles point up.</p>
           </div>
         </section>
-        <section id="clap-readout" class="clap-readout" aria-label="Detected directions" hidden>
+        <section id="keyword-readout" class="keyword-readout" aria-label="Detected keyword direction" hidden>
           <table>
             <thead><tr><th scope="col">Direction</th><th scope="col">Azimuth</th><th scope="col">Elevation</th></tr></thead>
-            <tbody id="clap-directions"></tbody>
+            <tbody id="keyword-directions"></tbody>
           </table>
           <p class="help">0° points toward USB‑C. Positive elevation points up.</p>
         </section>
@@ -53,7 +53,7 @@
             <span><span>Lower board</span> <span id="board-b">Offline</span></span>
           </div>
           <p class="setting"><label for="trigger_input">Trigger</label>
-            <select id="trigger_input"><option id="voice-option" value="speech">Voice · Snake</option><option value="clap">Clap</option></select>
+            <select id="trigger_input"><option id="voice-option" value="speech">Voice · Snake</option></select>
           </p>
           <p class="setting"><label for="denoise">Noise reduction</label><input id="denoise" type="checkbox" checked></p>
           <div class="level">
@@ -71,14 +71,13 @@
             </div>
             <p id="preview-status" class="help" aria-live="polite"></p>
           </div>
-          <p class="clap"><span id="clap-status" aria-live="polite"></span><span><span>Confirmed</span> <b id="clap-count">0</b><span id="speech-attempts" hidden></span></span></p>
+          <p class="speech-row"><span id="speech-status" aria-live="polite"></span><span><span>Confirmed</span> <b id="speech-count">0</b><span id="speech-attempts" hidden></span></span></p>
           <p id="tracking-note" class="help" aria-live="polite"></p>
           <button id="calibrate" disabled>Calibrate zero elevation</button>
           <p id="calibration-note" class="help">Place the sound source halfway between the boards. Click Calibrate and make a steady sound for about 5 seconds.</p>
           <details>
             <summary>Capture details</summary>
             <p class="stats"><span>Valid windows</span> <b id="windows">0</b> · <span>Gaps</span> <b id="gaps">0</b> · <span>Format skips</span> <b id="skips">0</b></p>
-            <p class="stats"><span>Transient triggers</span> <b id="transient-count">0</b></p>
             <p class="stats" id="geometry"></p>
           </details>
           <details>

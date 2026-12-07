@@ -19,9 +19,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hardware.transport.acoustic_ws import AcousticFeedServer, build_acoustic_frame, resolve_mode
-from algorithms.localization.localize import Localizer, RATE
+from algorithms.localization.localize import Localizer, RATE, pcm_levels
 from hardware.transport.mic_preview import RecentAudio, preview_pair
-from algorithms.localization.sound_events import ClapMonitor, Yamnet, pcm_levels
 from hardware.speech.speech_events import KEYWORD_MODEL_NAME, MODEL_NAME, SnakeRecognizer, SpeechTrigger
 from hardware.transport.stream import prepare_esp, prepare_esp_spi, receive, receive_spi
 from hardware.transport.native_pipeline import NativeRunner, native_available
@@ -42,9 +41,6 @@ def _unit_cw(azimuth, elevation):
     az, el = math.radians(azimuth), math.radians(elevation)
     return np.array([math.cos(el) * math.cos(az), math.cos(el) * math.sin(az), math.sin(el)])
 from algorithms.localization.tracking import DirectionTracker, SoundActivity
-
-WEAK_CLAP_SCORE = .36
-CLAP_MIN_INTERVAL = .075
 
 
 def load_calibration(path):
@@ -107,13 +103,7 @@ class Engine:
         self.activity = SoundActivity()
         self.tracker = DirectionTracker()
         self.noise_spectrum = None
-        self.monitor = None
-        self.clap_until = 0.
-        self.clap_direction = None
         self.last_audio = 0.
-        self.game_until = 0.
-        self.game_cursor = 0
-        self.game_events = deque(maxlen=48)
         self.speech = None
         self.speech_context = None
         self.speech_until = 0.
@@ -134,16 +124,11 @@ class Engine:
         self.bond_arm = None          # (slot, deadline) while a player is registering
         threading.Thread(target=self._stop_capture_on_shutdown, name="capture-shutdown", daemon=True).start()
         self.recent_audio = RecentAudio() if mode == "live" else None
-        if mode == "live":
+        if mode == "live" and speech_model is not None:
             try:
-                self.monitor = ClapMonitor(Yamnet(ROOT / "algorithms" / "localization" / "yamnet.tflite"))
+                self.speech = SpeechTrigger(SnakeRecognizer(speech_model, keyword_model), model.positions)
             except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                print("Clap recognition unavailable:", exc, flush=True)
-            if speech_model is not None:
-                try:
-                    self.speech = SpeechTrigger(SnakeRecognizer(speech_model, keyword_model), model.positions)
-                except (ImportError, OSError, RuntimeError, ValueError) as exc:
-                    print("Speech recognition unavailable:", exc, flush=True)
+                print("Speech recognition unavailable:", exc, flush=True)
         self.state = {
             "mode": mode, "azimuth": None, "elevation": None, "score": None, "candidates": [],
             "boards": [False, False], "gaps": 0, "skips": 0, "windows": 0,
@@ -152,11 +137,10 @@ class Engine:
             "offset_samples": round(saved_offset, 3) if saved_offset is not None else None,
             "calibration_saved": saved_offset is not None,
             "source": "learning", "level_dbfs": None, "noise_floor_dbfs": None, "software_gain_db": 12,
-            "sensitivity": "high", "clap_available": self.monitor is not None,
-            "clap_count": 0, "transient_count": 0, "clap_kind": None,
+            "sensitivity": "high",
             "speech_available": self.speech is not None, "speech_count": 0, "speech_attempts": 0,
             "keyword_model": KEYWORD_MODEL_NAME if self.speech and keyword_model else None,
-            "trigger_input": "speech" if self.speech else "clap", "denoise": True,
+            "trigger_input": "speech", "denoise": True,
             "transport_format": "pcm16", "format_available": False, "format_active": None,
             "acoustic_mode": "solo", "ws_port": None,
             "pipeline": "python", "native_available": mode == "live" and native_available(), "latency": None,
@@ -173,13 +157,10 @@ class Engine:
     def _telemetry_only_windows(self):
         return False
 
-    def _force_clap_monitor(self):
-        return False
-
     def set_acoustic_mode(self, request):
         resolved = resolve_mode(request)
         if resolved != "solo":
-            raise ValueError("cooperative/competitive modes require starting with --multiplayer")
+            raise ValueError("cooperative and competitive modes require starting with --multiplayer")
         with self.lock:
             self.state["acoustic_mode"] = "solo"
         self._sync_native_multi()
@@ -207,7 +188,6 @@ class Engine:
             "offset_samples": snap["offset_samples"],
             "boards": snap["boards"],
             "ready": snap["mode"] == "demo" or all(snap["boards"]),
-            "clap_available": snap["clap_available"],
             "speech_available": snap["speech_available"],
             "trigger_input": snap["trigger_input"],
             "sensitivity": snap["sensitivity"],
@@ -275,7 +255,6 @@ class Engine:
             with self.lock:
                 self.tracker = DirectionTracker()
                 self.last_direction = 0.
-                self.clap_direction = None
                 self.speech_until = 0.
             return {**self.ws_status(), "_broadcast": True}
         if cmd in ("set_pipeline", "pipeline"):
@@ -323,9 +302,7 @@ class Engine:
             view["candidates"] = list(self.state.get("candidates", ()))
             if direction_old:
                 view.update(azimuth=None, elevation=None, score=None)
-            view["clap_active"] = now < self.clap_until
-            view["clap_direction_valid"] = self.clap_direction is not None
-            speech_recent = view["trigger_input"] == "speech" and now < self.speech_until and all(view["boards"])
+            speech_recent = now < self.speech_until and all(view["boards"])
             speech_active = speech_recent and self.speech_matched
             view.update(speech_active=speech_active,
                         speech_missed=speech_recent and not self.speech_matched,
@@ -334,8 +311,6 @@ class Engine:
                                          and now - self.last_audio <= 4.)
             if not view["boards"][0] or not view["boards"][1] or now - self.last_audio > .8:
                 view.update(level_dbfs=None, noise_floor_dbfs=None, candidates=[])
-            elif view["trigger_input"] == "clap" and view["clap_active"] and self.clap_direction is not None:
-                view.update(self.clap_direction)
             return view
 
     def capture_preview(self):
@@ -353,7 +328,7 @@ class Engine:
 
     def set_audio(self, field, value):
         allowed = {"software_gain_db": (0, 6, 12), "sensitivity": ("standard", "high"),
-                   "trigger_input": ("speech", "clap"), "transport_format": ("original", "pcm16")}
+                   "trigger_input": ("speech",), "transport_format": ("original", "pcm16")}
         if field == "denoise":
             if type(value) is not bool:
                 return False
@@ -366,42 +341,10 @@ class Engine:
                 return False
             self.state[field] = value
             if field in ("trigger_input", "denoise"):
-                self.speech_until = self.clap_until = 0.
-                self.game_events.clear()
+                self.speech_until = 0.
         if field == "denoise" and self.native is not None:
             self.native.command(f"denoise {1 if value else 0}")      # the C++ chain only learns it on stdin
         return True
-
-    def game_input(self, after):
-        with self.lock:
-            now = time.monotonic()
-            self.game_until = now + 2.
-            return {
-                "cursor": self.game_cursor,
-                "mode": self.mode,
-                "ready": bool(self.monitor and self.state["trigger_input"] == "clap"
-                              and all(self.state["boards"]) and not self.deadline),
-                "calibrated": self.offset is not None,
-                "events": [event for event in self.game_events
-                           if after is not None and event["id"] > after and now - event["received"] < 2.]
-            }
-
-    def publish_clap(self, impulse, estimate, sample, now, tracker):
-        # One verified onset contributes one direction. Distinct onsets can
-        # contribute to the same round without counting residual peaks as people.
-        at = sample / RATE
-        with self.lock:
-            if self.deadline or self.tracker is not tracker:
-                return
-            if self.game_events and 0 <= at - self.game_events[-1]["at"] < CLAP_MIN_INTERVAL:
-                return
-            dbfs, _ = pcm_levels(impulse)
-            self.game_cursor += 1
-            self.game_events.append({
-                "id": self.game_cursor, "at": at, "received": now,
-                "groups": [{"azimuth": estimate["azimuth"], "elevation": estimate["elevation"],
-                            "rms": 10 ** (dbfs / 20)}],
-            })
 
     def start_reference(self):
         with self.lock:
@@ -418,7 +361,6 @@ class Engine:
             self.offset = None
             self.last_direction = 0.
             self.tracker = DirectionTracker()
-            self.clap_direction = None
             self.speech_until = 0.
             self.state.update(calibration="sampling", offset_samples=None, calibration_saved=False)
             if self.native is not None:
@@ -495,18 +437,17 @@ class Engine:
             if floor is None or now - self.last_audio > 2:
                 floor = quiet_level
             else:
-                # Fast enough to follow a quieter room, slow enough to ignore a clap.
+                # Follow a quieter room while ignoring brief speech bursts.
                 floor += float(np.clip(.12 * (quiet_level - floor), -.9, .15))
             self.state["noise_floor_dbfs"] = floor
             self.last_audio = now
             if self.deadline and now >= self.deadline:
                 self.finish_reference()
             sensitivity = self.state["sensitivity"]
-            trigger_input = self.state["trigger_input"]
             active = self.activity.update(
                 levels, learn=not self.deadline,
                 continuing=now - self.last_direction < self.tracker.expiry,
-                sensitive=sensitivity == "high" or trigger_input == "speech",
+                sensitive=True,
             )
             self.state["source"] = active
             if active == "active":
@@ -525,36 +466,7 @@ class Engine:
                     self.votes.append(vote)
             offset = self.offset
             tracker = self.tracker
-            voice = (self.speech is not None and trigger_input == "speech"
-                     and not self.deadline and not self._telemetry_only_windows())
-            play = now <= self.game_until and not self.deadline
-        if self.monitor is not None and (trigger_input == "clap" or self._force_clap_monitor()):
-            # Multiple independently localized onsets can arrive during a display alert.
-            events = self.monitor.process(audio, origin, sensitivity, collect_game=play)
-            estimates = {}
-            for kind, impulse, rise, sample in events:
-                if sample not in estimates:
-                    estimates[sample] = self.model.clap_direction(impulse, phase, offset, noise)
-                estimate = estimates[sample]
-                if kind in ("game", "weak_game"):
-                    if estimate is not None and (kind == "game" or estimate["score"] >= WEAK_CLAP_SCORE):
-                        self.publish_clap(impulse, estimate, sample, now, tracker)
-                    continue
-                with self.lock:
-                    if kind == "transient":
-                        # Display a raw trigger in high mode so misses can be separated
-                        # from classification. A spatially unreliable trigger gets no angle.
-                        self.state["transient_count"] += 1
-                    if kind == "confirmed":
-                        self.state["clap_count"] += 1
-                    self.state["clap_kind"] = kind
-                    self.state["clap_rise_db"] = round(rise, 1)
-                    self.clap_until = now + 1.2
-                    self.clap_direction = estimate if tracker is self.tracker else None
-                if kind == "confirmed" and estimate is not None and not self._telemetry_only_windows():
-                    self._publish_acoustic(
-                        direction=estimate, candidates=estimate.get("candidates", []),
-                        event="clap")
+            voice = (self.speech is not None and not self.deadline and not self._telemetry_only_windows())
         estimate = None
         if active == "active" and corr is not None:
             estimate = self.model.direction(corr, phase, offset)
@@ -584,11 +496,11 @@ class Engine:
             print("Speech recognition stopped:", exc, flush=True)
             self.speech.close()
             self.speech = None
-            self.update(speech_available=False, trigger_input="clap")
+            self.update(speech_available=False)
             return
         if result is not None:
             with self.lock:
-                if (self.state["trigger_input"] == "speech" and not self.deadline
+                if (not self.deadline
                         and context == (self.tracker, self.state["denoise"], self.offset)):
                     self.speech_matched, self.speech_direction = result
                     self.state["speech_attempts"] += 1
@@ -619,7 +531,6 @@ class Engine:
             self.state.update(calibration="ready", offset_samples=None, calibration_saved=False)
             self.tracker = DirectionTracker()
             self.last_direction = 0.
-            self.clap_direction = None
             self.speech_until = 0.
 
     # ------------------------------------------------------------------ pipeline switching + latency
@@ -821,11 +732,11 @@ class Engine:
                                       "beam": message.get("beam"), "beams": message.get("beams")})
 
     def _native_bond_word(self, keyword, direction, message):
-        """Spoken Bond: both players say the same word; every one heard in the last second pulls the snake.
+        """Spoken Bond: both players say the same word within 0.5 s to steer the shared snake.
 
-        Each separated talker is a force along their direction, weighted by how loud the word was (RMS of the
-        separated output, the same idea as the clap version). A talker repeating the word within 35 degrees replaces
-        their own earlier force. Near-cancelling forces leave the heading alone; the snake keeps going.
+        Each separated talker contributes along their direction weighted by the utterance RMS.
+        A talker repeating the word within 35 degrees replaces their earlier entry. Near-cancelling
+        vectors leave the heading unchanged so the snake keeps going.
         """
         if keyword != BOND_WORD or direction is None or direction.get("azimuth") is None:
             return
@@ -983,14 +894,6 @@ def handler_for(engine):
                 self.send_json(engine.acoustic_snapshot())
             elif path == "/api/mode":
                 self.send_json(engine.ws_status())
-            elif path == "/api/claps":
-                value = parse_qs(url.query).get("after", [None])[0]
-                try:
-                    after = None if value is None else int(value)
-                except ValueError:
-                    self.send_json({"error": "invalid event cursor"}, 400)
-                    return
-                self.send_json(engine.game_input(after))
             elif path in self.files:
                 file, media = self.files[path]
                 self.send_content((ROOT / file).read_bytes(), media)
@@ -1068,9 +971,9 @@ def start_acoustic_feed(bind, requested_port, http_port, *, disabled=False):
 def main():
     # Keep the original capture/calibration/game path as the default.  The new
     # flag delegates all remaining arguments to Boyu's multiplayer runner.
-    if "--multiplayer" in sys.argv[1:]:
+    if "--multiplayer" in sys.argv[1:] or "--game" in sys.argv[1:]:
         from backend.multiplayer_app import main as multiplayer_main
-        multiplayer_main([arg for arg in sys.argv[1:] if arg != "--multiplayer"])
+        multiplayer_main([arg for arg in sys.argv[1:] if arg not in ("--multiplayer", "--game")])
         return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--multiplayer", action="store_true",
@@ -1110,8 +1013,6 @@ def main():
     engine = Engine(mode, Localizer(args.array), args.speech_model or (speech_model if speech_model.is_dir() else None),
                     args.keyword_model or (keyword_model if keyword_model.is_dir() else None),
                     calibration_path=calibration_path)
-    if args.game:
-        engine.set_audio("trigger_input", "clap")
     with ThreadingHTTPServer((args.bind, args.port), handler_for(engine)) as server:
         feed = None
         try:
@@ -1124,7 +1025,7 @@ def main():
             worker = threading.Thread(target=engine.start_live, args=(args,), daemon=True)
             worker.start()
         display_host = "127.0.0.1" if args.bind == "0.0.0.0" else args.bind
-        url = f"http://{display_host}:{server.server_port}/" + ("snake" if args.game else "")
+        url = f"http://{display_host}:{server.server_port}/"
         ws_note = f"   |   WS ws://{display_host}:{feed.port}" if feed is not None else ""
         print(f"Open {url}{ws_note}   |   Ctrl+C to stop", flush=True)
         if not args.no_browser:

@@ -591,7 +591,7 @@ static std::string est_json(const Estimate &e, bool withCands) {
   return s + "}";
 }
 
-// sound_events.pcm_levels: peak recent 16 ms RMS and typical quiet-block RMS, dBFS
+// localize.pcm_levels: peak recent 16 ms RMS and typical quiet-block RMS, dBFS
 static void pcm_levels(const std::vector<int32_t> &audio, double &peak, double &quiet) {
   const int NBK = WINDOW / 256; std::vector<double> lv(NBK);
   for (int b = 0; b < NBK; b++) {

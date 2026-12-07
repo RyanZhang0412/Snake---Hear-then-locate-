@@ -17,7 +17,7 @@ export async function createHandLandmarker(numHands = 2) {
 // pick it by default; hand tracking on the dark IR image is poor. After the first open (labels are
 // only visible once permission is granted) switch to a non-IR camera if there is one.
 //   cameraLabel: a substring of the camera name to force a specific device
-//   audio: also open the microphone (for clap detection)
+//   audio: also request audio capture if true
 // Returns { stream, label }.
 export async function openCamera({ cameraLabel, audio = false, width = 640, height = 480 } = {}) {
   const want = id => ({ video: { width, height, ...(id ? { deviceId: { exact: id } } : { facingMode: "user" }) }, audio });

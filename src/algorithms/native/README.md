@@ -10,7 +10,7 @@
 | GCC-PHAT + SRP | NumPy | identical math, checked against Python by `parity_check.py` |
 | Keyword | wait for 256 ms of silence, then decode the segment | streaming Vosk partial results (`--kws-engine vosk`, default) or sherpa-onnx (`--kws-engine sherpa`) |
 
-YAMNet clap detection, clap-based Bond, and session bookkeeping stay in Python. Solo `"snake"`, Duel with two-talker separation, Spoken Bond, and vertical calibration votes all run inside `xvf_core`.
+HTTP serving, WebSocket broadcasting, and Spoken Bond vector combining stay in Python (`backend/app.py` and `backend/multiplayer/`). Solo `"snake"`, Duel with two-talker separation, Spoken Bond keyword events, and vertical calibration votes all run inside `xvf_core`.
 
 ## Building on the Jetson
 

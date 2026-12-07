@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import numpy as np
 
@@ -17,8 +16,7 @@ class CalibrationPersistenceTests(unittest.TestCase):
         cls.model = Localizer(Path(__file__).resolve().parents[1] / "config" / "array.json")
 
     def make_live_engine(self, calibration_path):
-        with patch("backend.app.ClapMonitor", side_effect=OSError("disabled in unit test")):
-            engine = Engine("live", self.model, calibration_path=calibration_path)
+        engine = Engine("live", self.model, calibration_path=calibration_path)
         engine.activity.floor = np.zeros(2)
         engine.state["boards"] = [True, True]
         return engine

@@ -25,7 +25,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 Third-party components keep their own licenses:
-  src/algorithms/localization/yamnet.tflite  YAMNet model, Apache 2.0, see src/algorithms/localization/LICENSE-yamnet.txt
   src/algorithms/native/third_party/c-api.h  sherpa-onnx C API header, Apache 2.0
   MediaPipe Tasks Vision                     Apache 2.0, downloaded by src/frontend/tools/fetch_vendor.sh (not included)
   Vosk / sherpa-onnx models                  Apache 2.0, downloaded separately (see src/INSTALL.txt, not included)

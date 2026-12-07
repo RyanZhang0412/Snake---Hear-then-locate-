@@ -6,7 +6,7 @@ class DirectionSphere {
         this.ctx = canvas.getContext("2d");
         this.mesh = this.makeMesh();
         this.angles = { azimuth: null, elevation: null };
-        this.clapDirections = [];
+        this.markers = [];
         this.reset();
         new ResizeObserver(() => this.draw()).observe(canvas);
 
@@ -62,9 +62,9 @@ class DirectionSphere {
         this.draw();
     }
 
-    setDirection(angles, clapDirections = []) {
+    setDirection(angles, markers = []) {
         this.angles = angles;
-        this.clapDirections = clapDirections;
+        this.markers = markers;
         this.draw();
     }
 
@@ -127,8 +127,8 @@ class DirectionSphere {
                 x + (x > cx + 10 ? 7 : x < cx - 10 ? -7 : 0), y + (y > cy ? 15 : -9));
         }
 
-        if (this.clapDirections.length) {
-            const points = this.clapDirections.map(({ azimuth, elevation, color, number, ray }) => ({
+        if (this.markers.length) {
+            const points = this.markers.map(({ azimuth, elevation, color, number, ray }) => ({
                 position: project(this.vector(azimuth ?? 0, elevation ?? 0)), color, number, ray,
             }));
             points.sort((a, b) => a.position[2] - b.position[2]);

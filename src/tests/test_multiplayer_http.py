@@ -1,4 +1,4 @@
-"""Real local HTTP integration tests with simulated input, no hardware/models."""
+"""Local HTTP integration tests with simulated voice input, no hardware required."""
 from http.server import ThreadingHTTPServer
 import base64
 import hashlib
@@ -7,64 +7,16 @@ from pathlib import Path
 import re
 import sys
 import threading
-from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-
-import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from algorithms.localization.localize import Localizer
 from backend.multiplayer.mp_bridge import load_config
-from backend.multiplayer_app import MultiplayerEngine, _ClapTap, multiplayer_handler_for
+from backend.multiplayer_app import MultiplayerEngine, multiplayer_handler_for
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class AudioHookTests(unittest.TestCase):
-    def test_ambiguous_single_doa_does_not_block_registered_multisource_fit(self):
-        config = load_config(ROOT / "config" / "multiplayer_config.json")
-        positions = Localizer(ROOT / "config" / "array.json").positions
-        model = SimpleNamespace(
-            positions=positions, gap_cm=6.,
-            measure=Mock(return_value=(None, np.zeros(2), np.ones((8, 257)))),
-            clap_direction=Mock(return_value=None),
-        )
-        engine = MultiplayerEngine("demo", model, config)
-        clock = [100.]
-        engine.mp.clock = lambda: clock[0]
-        engine.update(boards=[True, True])
-        impulse = np.zeros((512, 8), dtype=np.int32)
-        events = [("game", impulse, 10., 16000)]
-        monitor = SimpleNamespace(process=Mock(side_effect=[[], events, []]))
-        engine.monitor = _ClapTap(monitor, engine._clap)
-        engine.mp_estimator = SimpleNamespace(estimate=Mock(return_value={
-            "contributions": [{"player_id": "p1", "rms": .02, "confidence": .9},
-                              {"player_id": "p6", "rms": .01, "confidence": .9}],
-            "diagnostics": {"method": "test-known-directions"},
-        }))
-        try:
-            engine.multiplayer_state()  # A multiplayer page is actively polling.
-            engine.on_window((np.zeros((4096, 8), dtype=np.int32), 0., 0))
-            engine.on_window((np.zeros((4096, 8), dtype=np.int32), 0., 14336))
-            engine.mp_estimator.estimate.assert_called_once()
-            model.clap_direction.assert_called_once()
-            self.assertEqual(len(engine.game_events), 0, "Legacy single-source rejection remains unchanged")
-            clock[0] += .351
-            self.assertEqual(engine.mp.read_events(0)["events"], [])
-            engine.on_window((np.zeros((4096, 8), dtype=np.int32), 0., 20480))
-            controls = engine.mp.read_events(0)["events"]
-            self.assertEqual(len(controls), 1)
-            self.assertEqual(len(controls[0]["contributors"]), 2)
-            self.assertAlmostEqual(controls[0]["speed"], .5)
-            engine.mp_last_poll = 0.  # Switching back to the original page stops extra DSP.
-            engine.mp_estimator.estimate.reset_mock()
-            engine._clap("game", impulse, 20000)
-            engine.mp_estimator.estimate.assert_not_called()
-        finally:
-            engine.close_multiplayer()
 
 
 class MultiplayerHTTPTests(unittest.TestCase):
@@ -102,34 +54,36 @@ class MultiplayerHTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(state["input_mode"], "demo")
         self.assertEqual(len(state["players"]), 10)
+        self.assertEqual(state["keywords"]["p1"], "snake")
+        self.assertEqual(state["keywords"]["p2"], "rocket")
         self.assertTrue(state["ready"])
         code, original, _ = self.request("/api/state")
         self.assertEqual(code, 200)
         self.assertEqual(original["mode"], "demo")
-        self.assertEqual(original["multiplayer_url"], "/multiplayer")
+        self.assertEqual(original["game_url"], "/game")
         code, document, _ = self.request("/")
         self.assertEqual(code, 200)
         self.assertEqual(document, (ROOT / "hardware" / "web" / "index.html").read_bytes())
 
-    def test_original_3d_inline_modules_are_allowed_by_exact_hashes(self):
-        for path in ("/snake3d/index.html", "/snake3d/hand3d.html"):
+    def test_3d_game_inline_modules_are_allowed_by_exact_hashes(self):
+        for path in ("/snake3d/index.html", "/snake3d/hand3d.html", "/snake3d/game.html"):
             code, document, headers = self.request(path)
             self.assertEqual(code, 200)
             self.assertEqual(document, (ROOT / "frontend" / path[len("/snake3d/"):]).read_bytes())
             policy = headers["Content-Security-Policy"]
             self.assertNotIn("'unsafe-inline'", policy)
             normalized = document.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-            matches = re.findall(rb"<(script|style)\b[^>]*>(.*?)</\1\s*>", normalized, re.I | re.S)
+            matches = re.findall(rb"<(script|style)\b([^>]*)>(.*?)</\1\s*>", normalized, re.I | re.S)
             self.assertTrue(matches)
-            for _, body in matches:
+            for kind, attrs, body in matches:
+                if kind.lower() == b"script" and re.search(rb"\bsrc\s*=", attrs, re.I):
+                    continue
                 expected = base64.b64encode(hashlib.sha256(body).digest()).decode()
                 self.assertIn("'sha256-" + expected + "'", policy)
-        _, _, headers = self.request("/snake3d/multiplayer.html")
-        self.assertNotIn("wasm-unsafe-eval", headers["Content-Security-Policy"])
 
-    def test_demo_claps_reach_event_feed_and_exact_cancellation_stops(self):
+    def test_demo_bond_reaches_event_feed_and_exact_cancellation_stops(self):
         cursor = self.request("/api/mp/events")[1]["cursor"]
-        code, _, _ = self.request("/api/mp/demo", {"type": "claps", "players": [
+        code, _, _ = self.request("/api/mp/demo", {"type": "bond", "players": [
             {"player_id": "p1", "rms": .02}, {"player_id": "p6", "rms": .02}]})
         self.assertEqual(code, 200)
         code, events, _ = self.request(f"/api/mp/events?after={cursor}")
@@ -161,20 +115,19 @@ class MultiplayerHTTPTests(unittest.TestCase):
         for raw in (b"[]", b"null", b"{", b"x" * 17000):
             code, _, _ = self.request("/api/mp/demo", raw=raw)
             self.assertEqual(code, 400)
-        for payload in ({"type": "claps", "players": [{"player_id": "p1", "rms": float("nan")}]},
-                        {"type": "claps", "players": "p1"}, {"type": "other"}):
+        for payload in ({"type": "bond", "players": [{"player_id": "p1", "rms": float("nan")}]},
+                        {"type": "bond", "players": "p1"}, {"type": "other"}):
             self.assertEqual(self.request("/api/mp/demo", payload)[0], 400)
         for cursor in ("-1", "nan", "1.5"):
             self.assertEqual(self.request("/api/mp/events?after=" + cursor)[0], 400)
 
     def test_live_demo_injection_and_registration_prerequisites(self):
         self.engine.mp.input_mode = "live"
-        self.assertEqual(self.request("/api/mp/demo", {"type": "claps", "players": []})[0], 400)
+        self.assertEqual(self.request("/api/mp/demo", {"type": "bond", "players": []})[0], 400)
         self.assertEqual(self.request("/api/mp/register", {"player_id": "p1", "azimuth": 0})[0], 400)
-        self.assertEqual(self.request("/api/mp/register", {"player_id": "p1", "action": "listen"})[0], 409)
 
     def test_freshness_check_stops_control_when_live_audio_disconnects(self):
-        self.engine.mp.demo({"type": "claps", "players": [{"player_id": "p1", "rms": .02}]})
+        self.engine.mp.demo({"type": "bond", "players": [{"player_id": "p1", "rms": .02}]})
         self.assertFalse(self.engine.mp.read_events()["controls"][0]["stop"])
         self.engine.mode = "live"
         self.engine.mp.input_mode = "live"

@@ -18,7 +18,7 @@ set in a LiDAR scan of a real room.
 | [USAGE.txt](USAGE.txt) | how to play, keys, side-panel controls |
 | [algorithms/native/README.md](algorithms/native/README.md) | C++ pipeline, two-talker separation, calibration |
 | [docs/ACOUSTIC_PROTOCOL.md](docs/ACOUSTIC_PROTOCOL.md) | WebSocket messages between Jetson and game |
-| [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) | multiplayer back end, clap-based Bond |
+| [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md) | multiplayer back end, keyword routing, Spoken Bond |
 | [docs/CONTRIBUTION_MAP.md](docs/CONTRIBUTION_MAP.md) | module layout and team ownership breakdown |
 | [frontend/README.md](frontend/README.md) | game and LiDAR map pipeline |
 

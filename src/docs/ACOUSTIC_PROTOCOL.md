@@ -57,8 +57,6 @@ Clear fixed player angles and return to blind two-talker voting:
 {"type": "bond_clear"}
 ```
 
-(The separate `multiplayer_app.py` runner used by `multiplayer.html` also accepts `{"type": "register", ...}` with a 12 s window for its legacy clap mode.)
-
 ### Other commands
 
 - `{"type": "get_state"}` - fetch current `status` frame
@@ -180,7 +178,6 @@ Default player words in `config/multiplayer_config.json` are `snake` (P1), `rock
   "native_available": true,
   "multi_source": true,
   "mic_sensitivity": 1,
-  "clap_available": true,
   "speech_available": true,
   "ws_port": 8765
 }

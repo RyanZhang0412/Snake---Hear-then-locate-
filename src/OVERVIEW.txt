@@ -53,8 +53,8 @@ Folder layout (run commands from this src/ folder)
     windows/             Windows .cmd launchers.
 
   algorithms/            Localization and multi-talker DSP
-    localization/        localize.py (GCC-PHAT + SRP), tracking.py,
-                         spatial_claps.py, sound_events.py, yamnet.tflite.
+    localization/        localize.py (GCC-PHAT + SRP and PCM levels) and
+                         tracking.py.
     native/              xvf_core.cpp (C++ capture, SRP, two-talker separation,
                          streaming Vosk), CMakeLists.txt, multi_sim.py,
                          parity_check.py.
@@ -63,14 +63,14 @@ Folder layout (run commands from this src/ folder)
     app.py               Main server, calibration storage, Python and C++
                          pipeline switching, Duel and Spoken Bond logic.
     multiplayer_app.py   Multiplayer HTTP routes and static file serving.
-    multiplayer/         Player roster, clap Bond vector sum, keyword routing,
-                         and recorded-audio replay.
+    multiplayer/         Player roster, Bond vector sum, keyword routing,
+                         and demo sender.
 
   frontend/              Browser game and camera hand tracking
     game.html            Main game (Solo, Duel, Bond with mic, camera, keyboard).
     snake3d.js           DOM-free 3D snake movement and collision rules.
-    multiplayer.html, .js, .css, multiplayer_rules.mjs
-                         Multiplayer test page and two-snake rules.
+    multiplayer_rules.mjs
+                         Multi-snake spawn placement and control helpers.
     hand_tracker.js, hand_direction.js  Webcam finger-pointing input.
     school.html, test.html, index.html, hand3d.html, run.sh, tools/, tests/.
 

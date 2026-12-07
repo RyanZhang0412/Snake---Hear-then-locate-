@@ -24,7 +24,6 @@ MODE_ALIASES = {
     "coop": "cooperative",
     "cooperative": "cooperative",
     "bond": "cooperative",
-    "claps": "cooperative",
     "compete": "competitive",
     "competitive": "competitive",
     "duel": "competitive",

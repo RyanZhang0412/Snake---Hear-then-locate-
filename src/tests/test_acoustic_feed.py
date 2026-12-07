@@ -317,10 +317,11 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
                 self.assertEqual(acoustic["keyword"], "rocket")
                 self.assertEqual(acoustic["azimuth_cw_deg"], 90.0)
 
-                # Switch to cooperative, manually register player 1, send demo clap.
+                # Switch to cooperative, manually register player 1, send demo Spoken Bond.
                 _ws_send_masked_text(client, {"type": "set_mode", "mode": "coop"})
                 status = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
                 self.assertEqual(status["mode"], "cooperative")
+                self.assertFalse(status["needs_registration"])
 
                 _ws_send_masked_text(client, {
                     "type": "register", "player": 1, "azimuth_cw_deg": 15.0, "elevation_deg": 0.0,
@@ -331,15 +332,37 @@ class MergedIntegrationHTTPTests(unittest.TestCase):
                 self.assertAlmostEqual(p1["azimuth"], 15.0, places=1)
 
                 _ws_send_masked_text(client, {
-                    "type": "demo", "kind": "claps", "players": [{"player_id": "p1", "rms": 0.02}],
+                    "type": "demo", "kind": "bond", "players": [{"player_id": "p1", "rms": 0.02}],
                 })
                 frames = [json.loads(_ws_read_frame(client)[1].decode("utf-8")) for _ in range(2)]
                 coop = next(f for f in frames if f.get("type") == "acoustic")
                 self.assertEqual(coop["mode"], "cooperative")
-                self.assertEqual(coop["event"], "coop_clap")
-                self.assertFalse(coop["stop"])
+                self.assertEqual(coop["event"], "coop_word")
+                self.assertEqual(coop["keyword"], "snake")
+                self.assertFalse(coop["cancelled"])
                 self.assertAlmostEqual(coop["azimuth_cw_deg"], 15.0, delta=0.5)
                 self.assertEqual(coop["contributors"][0]["player"], 1)
+
+                # Live native Spoken Bond: two voices within 0.5 s sum to resultant coop_word,
+                # and opposing voices cancel cleanly.
+                self.engine._on_native({
+                    "t": "event", "event": "speech", "keyword": "snake", "rms": 0.04,
+                    "direction": {"azimuth": 45.0, "elevation": 0.0},
+                }, 10.0)
+                first_bond = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
+                self.assertEqual(first_bond["event"], "coop_word")
+                self.assertFalse(first_bond["cancelled"])
+                self.assertAlmostEqual(first_bond["azimuth_cw_deg"], 45.0, delta=0.2)
+
+                self.engine._on_native({
+                    "t": "event", "event": "speech", "keyword": "snake", "rms": 0.04,
+                    "direction": {"azimuth": 135.0, "elevation": 0.0},
+                }, 10.1)
+                combined_bond = json.loads(_ws_read_frame(client)[1].decode("utf-8"))
+                self.assertEqual(combined_bond["event"], "coop_word")
+                self.assertFalse(combined_bond["cancelled"])
+                self.assertEqual(len(combined_bond["contributors"]), 2)
+                self.assertAlmostEqual(combined_bond["azimuth_cw_deg"], 90.0, delta=0.2)
 
                 # Invalid command returns clean error frame without dropping connection.
                 _ws_send_masked_text(client, {"type": "set_mode", "mode": "bogus"})

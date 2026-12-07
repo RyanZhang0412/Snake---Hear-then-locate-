@@ -1,4 +1,4 @@
-// Front end of index.html: live dual-array localization sphere, calibration and pipeline controls.
+// Front end of index.html: live dual-array localization sphere, calibration, and keyword status.
 const get = id => document.getElementById(id);
 function setLabel(id, text) {
     const element = get(id);
@@ -10,10 +10,7 @@ let mode, running = false, demoElevation = 36, frame;
 const pendingSettings = new Set();
 const staticAzimuth = 72;
 const directionColors = ["direction-one", "direction-two", "direction-three", "direction-four"];
-const roundSeconds = .34;
-const markerHoldMs = 1600;
-const sameDirection = Math.cos(30 * Math.PI / 180);
-let clapCursor, clapRound, renderedRound, markers = [];
+let renderedCount, markers = [];
 const previewUrls = {};
 let previewLoading = false;
 
@@ -35,49 +32,14 @@ function render(azimuth, elevation) {
     sphere.setDirection({ azimuth, elevation }, markers);
 }
 
-function addClapEvent(event, now) {
-    if (!clapRound || now >= clapRound.until || event.at < clapRound.at ||
-        event.at - clapRound.at > roundSeconds) {
-        clapRound = { at: event.at, until: now + markerHoldMs, directions: [] };
-    }
-    const directions = clapRound.directions;
-    for (const { azimuth, elevation } of event.groups) {
-        if (directions.length === directionColors.length) break;
-        const vector = sphere.vector(azimuth ?? 0, elevation ?? 0);
-        if (directions.some(item => item.vector.reduce((dot, v, i) => dot + v * vector[i], 0) >= sameDirection)) {
-            continue;
-        }
-        directions.push({ azimuth, elevation, vector });
-    }
-    clapRound.until = now + markerHoldMs;
-}
-
-async function refreshClaps() {
-    try {
-        const query = clapCursor === undefined ? "" : "?after=" + clapCursor;
-        const response = await fetch("/api/claps" + query);
-        if (!response.ok) throw new Error("clap feed unavailable");
-        const feed = await response.json();
-        const now = performance.now();
-        if (!feed.ready || (clapCursor !== undefined && feed.cursor < clapCursor) ||
-            (clapRound && now >= clapRound.until)) clapRound = null;
-        clapCursor = feed.cursor;
-        if (feed.ready) for (const event of feed.events) addClapEvent(event, now);
-    } catch {
-        clapCursor = undefined;
-        clapRound = null;
-    }
-    showClapDirections();
-}
-
-function showClapDirections(speechDirection, speechCount) {
-    const directions = speechDirection ? [speechDirection] : clapRound?.directions ?? [];
-    const source = speechDirection ? speechCount : clapRound;
-    if (renderedRound === source && markers.length === directions.length) return;
-    renderedRound = source;
-    const readout = get("clap-directions");
+function showSpeechDirection(speechDirection, speechCount) {
+    const directions = speechDirection ? [speechDirection] : [];
+    const source = speechDirection ? speechCount : null;
+    if (renderedCount === source && markers.length === directions.length) return;
+    renderedCount = source;
+    const readout = get("keyword-directions");
     readout.replaceChildren();
-    get("clap-readout").hidden = !directions.length;
+    get("keyword-readout").hidden = !directions.length;
     get("continuous-readout").hidden = Boolean(directions.length);
     markers = directions.map(({ azimuth, elevation }, i) => {
         const row = readout.insertRow();
@@ -229,7 +191,7 @@ function renderTransport(state) {
     }
     const rate = state.wifi_mbps?.toFixed(2);
     const enGaps = gapPercent == null ? "" : ` · ${gapPercent}% sequence gaps (5 s)`;
-    setLabel("transport-rate", rate ? `Received ${rate} Mbps (IPv4/UDP)${enGaps}` : "");
+    setLabel("transport-rate", rate ? `Received ${rate} Mbps (UDP)${enGaps}` : "");
 }
 
 function renderSound(state) {
@@ -243,29 +205,24 @@ function renderSound(state) {
     const relative = rise >= 0 ? "+" + rise : String(rise);
     setLabel("level-reference",
         rise === null ? "" : `Raw ${input.toFixed(1)} dBFS · ${relative} dB relative to background`);
-    const speech = state.trigger_input === "speech";
-    const live = speech ? state.speech_active : state.clap_active;
-    const clap = {
-        transient: ["Transient detected"],
-        possible: ["Possible clap"],
-        confirmed: ["Clap detected"]
-    }[state.clap_kind];
+    const live = state.speech_active;
     let triggerLabel;
-    if (speech) {
-        triggerLabel = live ? ["Snake recognized"] : state.speech_missed
-            ? ["Speech heard, no keyword match"] : ["Listening for Snake"];
+    if (!state.speech_available) {
+        triggerLabel = "Keyword recognizer unavailable";
+    } else if (live) {
+        triggerLabel = "Snake recognized";
+    } else if (state.speech_missed) {
+        triggerLabel = "Speech heard, no keyword match";
     } else {
-        triggerLabel = !state.clap_available ? ["Clap detection unavailable"]
-            : live && clap ? clap : ["Listening for a clap"];
+        triggerLabel = "Listening for Snake";
     }
-    const unstable = live && (speech ? !state.speech_direction : state.clap_available && !state.clap_direction_valid);
-    setLabel("clap-status", triggerLabel[0] + (unstable ? " · direction uncertain" : ""));
-    get("clap-status").classList.toggle("detected", Boolean(live));
-    get("clap-count").textContent = (speech ? state.speech_count : state.clap_count) ?? 0;
-    get("speech-attempts").hidden = !speech;
+    const unstable = live && !state.speech_direction;
+    setLabel("speech-status", triggerLabel + (unstable ? " · direction uncertain" : ""));
+    get("speech-status").classList.toggle("detected", Boolean(live));
+    get("speech-count").textContent = state.speech_count ?? 0;
+    get("speech-attempts").hidden = !state.speech_available;
     get("speech-attempts").textContent = ` / ${state.speech_attempts ?? 0}`;
     get("capture-preview").disabled = previewLoading || !state.preview_ready;
-    get("transient-count").textContent = state.transient_count ?? 0;
     get("voice-option").disabled = !state.speech_available;
     setLabel("voice-option", state.keyword_model ? "Keyword model · Snake" : "Voice · Snake");
     for (const field of audioFields) {
@@ -280,7 +237,7 @@ async function refresh() {
     try {
         const response = await fetch("/api/state");
         const state = await response.json();
-        get("multiplayer-link").hidden = state.multiplayer_url !== "/multiplayer";
+        get("game-link").hidden = state.game_url !== "/game";
         setLabel("mode", state.mode === "demo" ? "Demo mode" : "Live capture");
         if (!mode) {
             mode = state.mode;
@@ -318,28 +275,20 @@ async function refresh() {
                 ? [`Using last saved calibration (${state.offset_samples} samples). Click Recalibrate anytime if elevation looks off.`]
                 : ["Calibrated. Make a sound above and below the array to check the elevation sign."],
             retry: hasSavedOffset
-                ? [`Recalibration did not lock — kept previous calibration (${state.offset_samples} samples). Try again if needed.`]
+                ? [`Recalibration did not lock, kept previous calibration (${state.offset_samples} samples). Try again if needed.`]
                 : ["Calibration needs a steadier sound. Speak continuously halfway between the boards and try again."]
         }[state.calibration];
         setLabel("calibration-note", ...(calibration ?? ["", ""]));
-        if (state.trigger_input === "speech") {
-            clapCursor = undefined;
-            clapRound = null;
-            showClapDirections(state.speech_direction, state.speech_count);
-        } else {
-            await refreshClaps();
-        }
+        showSpeechDirection(state.speech_direction, state.speech_count);
         render(state.azimuth, state.elevation);
     } catch {
-        get("multiplayer-link").hidden = true;
+        get("game-link").hidden = true;
         setLabel("mode", "Local service disconnected");
         get("transport_format").disabled = true;
         setLabel("transport-note", "Waiting for audio");
-        setLabel("transport-rate", "", "");
+        setLabel("transport-rate", "");
         get("capture-preview").disabled = true;
-        clapCursor = undefined;
-        clapRound = null;
-        showClapDirections();
+        showSpeechDirection();
         render(null, null);
     }
     setTimeout(refresh, 160);

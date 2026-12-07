@@ -1,4 +1,4 @@
-/* Styles for index.html and snake.html. */
+/* Styles for index.html. */
 :root {
     color-scheme: light;
     color: #202020;
@@ -106,24 +106,24 @@ aside {
 
 .meter p, .help, .stats { margin: 0; }
 
-#continuous-readout, #clap-readout {
+#continuous-readout, #keyword-readout {
     height: 164px;
     overflow-y: auto;
     align-content: start;
 }
 
-.clap-readout table {
+.keyword-readout table {
     width: 100%;
     border-collapse: collapse;
     font-variant-numeric: tabular-nums;
 }
-.clap-readout th, .clap-readout td {
+.keyword-readout th, .keyword-readout td {
     padding: 3px 2px;
     text-align: center;
     border-bottom: 1px solid #e7e7e7;
 }
-.clap-readout th { font-size: 13px; }
-.clap-readout .direction-number {
+.keyword-readout th { font-size: 13px; }
+.keyword-readout .direction-number {
     display: inline-grid;
     place-items: center;
     width: 22px;
@@ -167,7 +167,7 @@ summary { cursor: pointer; }
 #preview-controls { margin-top: 6px; }
 #preview-controls [aria-pressed="true"] { font-weight: 700; }
 #preview-player { display: block; width: 100%; height: 34px; margin-top: 6px; }
-.clap {
+.speech-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     align-items: start;
@@ -178,11 +178,11 @@ summary { cursor: pointer; }
     font-size: 13px;
     color: #555;
 }
-.clap > span:last-child {
+.speech-row > span:last-child {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
-.clap .detected { color: #202020; font-weight: 700; }
+.speech-row .detected { color: #202020; font-weight: 700; }
 .setting { margin: 8px 0; }
 
 #live-panel .setting { flex-wrap: nowrap; align-items: center; gap: 8px; }

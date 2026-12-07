@@ -2,11 +2,10 @@
   "version": 1,
   "mode": "cooperative",
   "cooperative": {
-    "batch_ms": 350,
+    "batch_ms": 500,
     "rms_reference": 0.02,
     "max_speed": 1.8,
     "dead_zone": 0.03,
-    "registration_seconds": 12,
     "minimum_separation_deg": 12,
     "players": [
       {
@@ -121,6 +120,5 @@
         "color": "#ee89df"
       }
     ]
-  },
-  "estimator": {}
+  }
 }

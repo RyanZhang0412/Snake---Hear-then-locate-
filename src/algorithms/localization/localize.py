@@ -10,6 +10,16 @@ WINDOW = 4096
 HOP = 2048
 SLOT_WINDOW = 3 * WINDOW + 2
 SLOT_HOP = 3 * HOP
+FULL_SCALE = 2 ** 31
+
+
+def pcm_levels(audio):
+    """Peak recent 16 ms RMS and typical quiet-block RMS, in dBFS."""
+    blocks = audio.astype(float).reshape(-1, 256, 8)
+    blocks -= blocks.mean(axis=1, keepdims=True)
+    energy = np.median(np.mean(blocks * blocks, axis=1), axis=1)
+    levels = 10 * np.log10(np.maximum(energy / FULL_SCALE ** 2, 1e-10))
+    return float(levels[-8:].max()), float(np.percentile(levels, 25))
 
 
 def unpack_window(stereo):
@@ -64,11 +74,6 @@ class Localizer:
         self.band = (np.fft.rfftfreq(self.frame, 1 / RATE) >= 450) & (
             np.fft.rfftfreq(self.frame, 1 / RATE) <= 3800)
         self.taper = np.hanning(self.frame)
-        # ClapMonitor.direct_arrival places onset at sample 144. Favor the first
-        # few milliseconds, with the same noise-power scale as the full window.
-        self.clap_taper = np.zeros(self.frame)
-        self.clap_taper[32:288] = np.hanning(256)
-        self.clap_taper *= np.linalg.norm(self.taper) / np.linalg.norm(self.clap_taper)
 
     def measure(self, audio, noise=None, *, taper=None):
         x = audio.astype(float).T
@@ -99,15 +104,6 @@ class Localizer:
 
     def correlations(self, audio, noise=None):
         return self.measure(audio, noise)[0]
-
-    def clap_direction(self, audio, phase, offset, noise=None):
-        correlations, _, _ = self.measure(audio, noise, taper=self.clap_taper)
-        if correlations is None:
-            return None
-        estimate = self.direction(correlations, phase, offset)
-        if estimate["azimuth"] is not None or estimate["elevation"] is not None:
-            return estimate
-        return None
 
     def reference_offset(self, correlations, phase):
         """At the middle plane, vertically matched microphones are equidistant."""
