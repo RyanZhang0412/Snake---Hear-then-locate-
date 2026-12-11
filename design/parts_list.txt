@@ -6,7 +6,7 @@ Qty  Part                                              Vendor / link            
 2    Seeed reSpeaker XVF3800 USB 4-Mic Array,          Seeed Studio                                                       USD 54.90 (list price)
      SKU 101991441 (no ESP32, no case);                https://www.seeedstudio.com/ReSpeaker-XVF3800-USB-Mic-Array-p-6488.html
      two boards stacked to form the 8-mic array
-1    Jetson carrier board                              Yahboom                                                            <price>
+1    Jetson carrier board                              Yahboom                                                            USD 129.00
                                                        https://www.yahboom.store/products/jetson-carrier-board
 
 Not purchased (lab kit or owned by a team member):
