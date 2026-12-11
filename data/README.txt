@@ -2,7 +2,7 @@ Data supporting the report
 ==========================
 
 two_speaker_eval/
-  Evaluation of two people speaking at the same time (report Section 5.2).
+  Evaluation of two people speaking at the same time (report Section 5.3).
   sweep.py       144 simulated trials through the real C++ two-speaker stage
                  (src/algorithms/native/xvf_core --multitest): angle
                  between speakers 15-180 deg, second speaker 0/-6/-12 dB,
@@ -10,11 +10,31 @@ two_speaker_eval/
                  1.wav from the sherpa-onnx KWS model package in
                  two_speaker_eval/wavs/.
   sweep.json     raw results, one row per trial (fraction of overlap time
-                 with both / one / no speaker detected)
+                 with both / one / no speaker detected, beam within 20 deg)
+  rescore.py     reruns the trials and scores them at 20 and 7.5 deg
+                 -> sweep_thresholds.json (the report uses 7.5 deg)
+  detail.py      per-speaker detection and beam angle error per window
+                 -> sweep_detail.json
   diag.py        classifies why a speaker was missed (wall reflection vs. no
                  second beam)
-  plot_sweep.py  makes fig_two_speaker_detection.png
+  plot_sweep.py  makes fig_two_speaker_detection.png (7.5 deg threshold)
   All numbers here are SIMULATION on the real array geometry, not live
+  measurements.
+
+single_speaker_noise/
+  One talker in noise, 32 directions (azimuth 0-315 deg in 45 deg steps x
+  elevation -20/0/20/40 deg), localizer of src/algorithms/localization.
+  sim_noise.py      SNR sweep (30 to -5 dB) for sensor, diffuse and one
+                    directional noise source -> results.json,
+                    fig_single_speaker_noise.png
+  environments.py   named environments (quiet room, office, classroom, cafe,
+                    expo floor, next to a fan), background level in dBA with
+                    the talker assumed at 65 dBA at 1 m -> environments.json,
+                    fig_environments.png (15 deg threshold);
+                    "python environments.py quiet expo fan_close" ->
+                    environments_quiet_expo_fan_close.json with every
+                    window error (the report uses < 7.5 deg)
+  Needs the clips in two_speaker_eval/wavs/. SIMULATION, not live
   measurements.
 
 report_figures/

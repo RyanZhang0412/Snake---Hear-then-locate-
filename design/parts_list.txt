@@ -1,16 +1,21 @@
 Part list
 =========
-Fill in the order details (vendor order number, unit price, date) from the
-EECS 452 purchase orders before submitting. Items marked "lab" were borrowed
-from the lab or a team member, not purchased.
+Purchased for this project (the information used in the purchase orders):
 
-Qty  Part                                         Source / link                                          Order info
-2    Seeed reSpeaker XVF3800 USB 4-Mic Array       Seeed Studio, https://www.seeedstudio.com/             <order #, price>
-1    ESP32 development board (ESP32-WROOM-32,      <vendor, link>                                         <order #, price>
+Qty  Part                                              Vendor / link                                                      Unit price
+2    Seeed reSpeaker XVF3800 USB 4-Mic Array,          Seeed Studio                                                       USD 54.90 (list price)
+     SKU 101991441 (no ESP32, no case);                https://www.seeedstudio.com/ReSpeaker-XVF3800-USB-Mic-Array-p-6488.html
+     two boards stacked to form the 8-mic array
+1    Jetson carrier board                              Yahboom                                                            <price>
+                                                       https://www.yahboom.store/products/jetson-carrier-board
+
+Not purchased (lab kit or owned by a team member):
+
+Qty  Part                                              Source
+1    NVIDIA Jetson Orin Nano module                    team member's own
+1    ESP32 development board (ESP32-WROOM-32,          EECS 452 lab kit
      CH340 USB serial)
-1    NVIDIA Jetson Orin Nano Developer Kit         <vendor, link or lab>                                  <order #, price>
-1    microSD card / NVMe SSD for the Jetson        <vendor, link>                                         <order #, price>
-1    Livox Mid-360 LiDAR (map recording)           <lab / vendor>                                         <order #, price>
-1    USB webcam (or laptop camera)                 <vendor or own>                                        <order #, price>
-1    Ethernet cable / USB Ethernet adapter         <vendor or own>                                        <order #, price>
--    Jumper wires, standoffs (6 cm board spacing)  <vendor>                                               <order #, price>
+1    Livox Mid-360 LiDAR (map recording only)          team member's own
+1    Webcam (laptop camera)                            team member's own
+-    Jumper wires, standoffs (6 cm board spacing),     EECS 452 lab kit
+     Ethernet cable

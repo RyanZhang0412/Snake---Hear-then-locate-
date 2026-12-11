@@ -1,0 +1,80 @@
+{
+ "quiet": {
+  "name": "Quiet study room",
+  "background_dba": 35,
+  "snr_db": 30,
+  "noise": "diffuse 100%",
+  "reflections": 1,
+  "windows": 1355,
+  "detected_pct": 100.0,
+  "median_err_deg": 1.0,
+  "p90_err_deg": 2.5,
+  "within_15_pct": 100.0,
+  "utterances_within_15": "32/32"
+ },
+ "office": {
+  "name": "Office / lab, ventilation on",
+  "background_dba": 45,
+  "snr_db": 20,
+  "noise": "diffuse 100%",
+  "reflections": 1,
+  "windows": 1355,
+  "detected_pct": 100.0,
+  "median_err_deg": 1.0,
+  "p90_err_deg": 2.5,
+  "within_15_pct": 100.0,
+  "utterances_within_15": "32/32"
+ },
+ "classroom": {
+  "name": "Classroom, projector fan",
+  "background_dba": 50,
+  "snr_db": 15,
+  "noise": "diffuse 50% + fan 50%",
+  "reflections": 1,
+  "windows": 1355,
+  "detected_pct": 100.0,
+  "median_err_deg": 1.0,
+  "p90_err_deg": 3.0,
+  "within_15_pct": 100.0,
+  "utterances_within_15": "32/32"
+ },
+ "cafe": {
+  "name": "Cafe, people talking",
+  "background_dba": 60,
+  "snr_db": 5,
+  "noise": "babble 70% + diffuse 30%",
+  "reflections": 3,
+  "windows": 1355,
+  "detected_pct": 99.8,
+  "median_err_deg": 2.0,
+  "p90_err_deg": 3.5,
+  "within_15_pct": 99.7,
+  "utterances_within_15": "32/32"
+ },
+ "expo": {
+  "name": "Expo floor, crowd + music",
+  "background_dba": 65,
+  "snr_db": 0,
+  "noise": "babble 60% + music 30% + diffuse 10%",
+  "reflections": 3,
+  "windows": 1355,
+  "detected_pct": 95.6,
+  "median_err_deg": 3.0,
+  "p90_err_deg": 13.4,
+  "within_15_pct": 88.0,
+  "utterances_within_15": "31/32"
+ },
+ "fan_close": {
+  "name": "Next to a loud fan",
+  "background_dba": 62,
+  "snr_db": 3,
+  "noise": "fan 100%",
+  "reflections": 1,
+  "windows": 1355,
+  "detected_pct": 96.2,
+  "median_err_deg": 3.5,
+  "p90_err_deg": 57.2,
+  "within_15_pct": 79.0,
+  "utterances_within_15": "23/32"
+ }
+}
