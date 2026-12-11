@@ -3,7 +3,7 @@ Data supporting the report
 
 two_speaker_eval/
   Evaluation of two people speaking at the same time (report Section 5.3).
-  sweep.py       144 generated-audio trials through the real C++ two-speaker stage
+  sweep.py       144 offline tests through the real C++ two-speaker stage
                  (src/algorithms/native/xvf_core --multitest): angle
                  between speakers 15-180 deg, second speaker 0/-6/-12 dB,
                  wall reflection 0.4/0.8. Needs the two test clips 0.wav and
@@ -18,7 +18,7 @@ two_speaker_eval/
   diag.py        classifies why a speaker was missed (wall reflection vs. no
                  second beam)
   plot_sweep.py  makes fig_two_speaker_detection.png (7.5 deg threshold)
-  Results use generated array audio and are not live measurements.
+  Offline tested with generated array audio; these are not field measurements.
 
 single_speaker_noise/
   One talker in noise, 32 directions (azimuth 0-315 deg in 45 deg steps x
@@ -33,13 +33,13 @@ single_speaker_noise/
                     "python environments.py quiet expo fan_close" ->
                     environments_quiet_expo_fan_close.json with every
                     window error (the report uses < 7.5 deg)
-  Needs the clips in two_speaker_eval/wavs/. Results use generated array
-  audio and are not live measurements.
+  Needs the clips in two_speaker_eval/wavs/. Offline tested with generated
+  array audio; these are not field measurements.
 
 report_figures/
   Figures used in the report and poster.
-  Measured:   fig_latency, fig_calibration, fig_finger_calibration,
+  Field tests and captures: fig_latency, fig_calibration, fig_finger_calibration,
               fig_lidar_dynamic_removal, fig_map_preview, fig_game,
               fig_bond_sphere_panel (game screenshot with generated talker input)
-  Generated audio: fig_gcc_phat, fig_srp_map, fig_srp_detections,
+  Offline tests (generated audio): fig_gcc_phat, fig_srp_map, fig_srp_detections,
               fig_tf_votes_two_talkers, fig_elevation_accuracy

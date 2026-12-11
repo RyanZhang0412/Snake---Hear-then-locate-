@@ -1,4 +1,4 @@
-"""Single-speaker localization in named environments using generated array audio.
+"""Offline tests of single-speaker localization in named environments using generated array audio.
 
 Each environment is a mix of noise components at an overall background level. The background level in dBA is
 converted to SNR with an assumed talker level of 65 dBA at 1 m (a raised voice, as players shout keywords):
@@ -11,7 +11,7 @@ SNR = 65 - background, applied in the localizer band (450-3800 Hz). Components:
 Reflections: 1 (small room) or 3 (large hall), gains 0.4 / 0.3 / 0.25, 8-21 ms later.
 Scoring as in sim_noise.py: every 256 ms window while the talker speaks; a window with no direction is a miss.
 Utterance result: the mean of the window directions over one 6 s clip, correct if within 15 deg (one keyword ->
-one direction in the game). Results are not live measurements.
+one direction in the game). These results are not field measurements.
 
     Run: python environments.py  -> environments.json, fig_environments.png
 """
@@ -158,7 +158,7 @@ def plot(out):
     ax.set_xlim(0, 110)
     ax.spines[["top", "right"]].set_visible(False)
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.13), ncol=2, fontsize=9)
-    ax.set_title("Single talker in different environments (generated audio; talker 65 dBA at 1 m, 32 directions)", fontsize=10.5, loc="left")
+    ax.set_title("Single talker by environment (offline test, generated audio; 65 dBA at 1 m)", fontsize=10.5, loc="left")
     plt.tight_layout()
     plt.savefig(HERE / "fig_environments.png", dpi=160, facecolor="white")
 
