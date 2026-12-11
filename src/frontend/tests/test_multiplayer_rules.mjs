@@ -1,4 +1,4 @@
-// Run: node snake3d/tests/test_multiplayer_rules.mjs
+// Run: node frontend/tests/test_multiplayer_rules.mjs
 import assert from 'node:assert/strict';
 import { Level, DEFAULTS, step } from '../snake3d.js';
 import { makeMultiplayerWorld, applyControl, stopAll, ControlCursor, winners, findStarts, describeStop, describeDiagnostics } from '../multiplayer_rules.mjs';

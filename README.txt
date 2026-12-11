@@ -24,6 +24,7 @@ Contents
     INSTALL.txt           how to install, build and deploy
     README.md             quick start, troubleshooting, links to the detailed docs
   data/                   data supporting the report
+    single_speaker_noise/ single-speaker localization under noise and room environments
     two_speaker_eval/     two-simultaneous-speaker evaluation: scripts, raw results, figure
     report_figures/       result figures used in the report and poster
   design/                 hardware design: wiring, pinout, system diagrams, part list

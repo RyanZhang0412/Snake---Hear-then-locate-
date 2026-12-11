@@ -1,4 +1,4 @@
-// Webcam + MediaPipe Hand Landmarker, shared by camera_control.js (game input) and hand3d.html
+// Webcam + MediaPipe Hand Landmarker, shared by game.js (game input) and hand3d.html
 // (3D direction bench). Runs offline from vendor/mediapipe/ (tools/fetch_vendor.sh).
 
 import { FilesetResolver, HandLandmarker } from "./vendor/mediapipe/vision_bundle.mjs";

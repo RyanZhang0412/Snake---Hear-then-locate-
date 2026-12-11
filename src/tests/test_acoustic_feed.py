@@ -55,6 +55,16 @@ def _ws_send_masked_text(sock, payload: dict):
     sock.sendall(head + mask + masked)
 
 
+def _recv_exact(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            break
+        buf.extend(chunk)
+    return bytes(buf)
+
+
 def _ws_connect(port):
     key = base64.b64encode(b"0123456789abcdef").decode("ascii")
     expected_accept = base64.b64encode(
@@ -70,30 +80,26 @@ def _ws_connect(port):
         f"Sec-WebSocket-Key: {key}\r\n"
         "Sec-WebSocket-Version: 13\r\n\r\n"
     ).encode("ascii"))
-    resp = b""
-    while b"\r\n\r\n" not in resp:
-        resp += sock.recv(1024)
+    resp = bytearray()
+    while not resp.endswith(b"\r\n\r\n"):
+        chunk = sock.recv(1)
+        assert chunk, "connection closed during WebSocket handshake"
+        resp.extend(chunk)
     assert b"101 Switching Protocols" in resp
     assert expected_accept.encode("ascii") in resp
     return sock
 
 
 def _ws_read_frame(sock):
-    head = sock.recv(2)
+    head = _recv_exact(sock, 2)
     assert len(head) == 2
     opcode = head[0] & 0x0F
     length = head[1] & 0x7F
     if length == 126:
-        length = struct.unpack(">H", sock.recv(2))[0]
+        length = struct.unpack(">H", _recv_exact(sock, 2))[0]
     elif length == 127:
-        length = struct.unpack(">Q", sock.recv(8))[0]
-    buf = bytearray()
-    while len(buf) < length:
-        chunk = sock.recv(length - len(buf))
-        if not chunk:
-            break
-        buf.extend(chunk)
-    return opcode, bytes(buf)
+        length = struct.unpack(">Q", _recv_exact(sock, 8))[0]
+    return opcode, _recv_exact(sock, length)
 
 
 class CandidateExtractionTests(unittest.TestCase):

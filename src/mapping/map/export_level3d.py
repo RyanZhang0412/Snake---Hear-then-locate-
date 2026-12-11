@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static point cloud -> level for the continuous 3D snake (index.html).
+"""Static point cloud -> level for the continuous 3D snake (game.html).
 
 Same object rules as the grid levels:
   floor  : RANSAC on the lowest dense slab + least squares (make_grid.fit_floor); the cloud is rotated so
