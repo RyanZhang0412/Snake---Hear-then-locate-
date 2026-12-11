@@ -24,9 +24,10 @@ Microphone controls (what to say)
   Duel          player 1 says "snake", player 2 says "rocket". The word picks
                 the snake, the direction you speak from steers it. Both may
                 speak at the same time.
-  Bond          both players say "snake"; the snake goes toward the
+  Bond          Players pre-register their location.
+                All players say "snake", then the snake goes toward the
                 loudness-weighted sum of the two directions (within 0.5 s).
-  The HUD at the top shows the word to say.
+                The HUD at the top shows the word to say.
 
 Camera controls
   Point with your index finger. Pointing at the screen moves into the room,
