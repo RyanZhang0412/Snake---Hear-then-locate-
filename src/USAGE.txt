@@ -19,8 +19,8 @@ Menu
   Press Start (or Enter).
 
 Microphone controls (what to say)
-  Solo          say "snake": the snake turns toward you. Silent: it keeps going,
-                and turns back at a wall.
+  Solo          Say "snake": the snake turns toward you. 
+                Silent: it keeps going and turns back at a wall.
   Duel          player 1 says "snake", player 2 says "rocket". The word picks
                 the snake, the direction you speak from steers it. Both may
                 speak at the same time.
@@ -35,7 +35,7 @@ Camera controls
 
 Keyboard controls
   Player 1      W forward, S back, A left, D right, E up, Q down
-  Player 2      arrow keys; Right Shift or / up; Right Ctrl or . down
+  Player 2      arrow keys (4 directions), "Right Shift" or "/" for "up", "Right Ctrl" or "." for "down"
   + / -         faster / slower (keyboard input)
   Space         pause / resume
   R             restart
@@ -43,20 +43,21 @@ Keyboard controls
   Enter         start or resume from the menu
 
 Side panel (microphone input)
-  Device pipeline      Python or C++ (C++ is faster; Bond switches to it)
+  Device pipeline      Python or C++ (Since C++ is faster, Bond switches to C++ backend)
   Calibrate vertical angle
-                       hold a sound source at the height of the gap between
-                       the two boards and press; keep it sounding ~5 s.
+                       Hold a sound source at the height of the gap between
+                       the two boards and press, then keep it sounding ~5 s.
                        Undo restores the previous value within 1 minute.
                        Do this once per venue.
   separate two talkers on/off for Duel/Bond simultaneous speech
   Register P1..P4 / Clear
-                       optional: each player says the word once from their
-                       spot; separation then only looks at those directions.
+                       Only for Bond Mode. Each player says the word once from their
+                       spot. Then the angle and elevation data is recorded.
   Noise On/Off         keyword cleaning (beamforming + spectral subtraction)
   Sensitivity          Normal / High / Max microphone sensitivity
   ↻ Mic                restart the microphone capture
-  Direction sphere     grey dot = live sound; colored dot = direction
+  Direction sphere     grey dot = live sound
+                        colored dot = direction
                        confirmed by a keyword (player color in Duel, gold
                        sum in Bond). Drag to rotate the 3D view, wheel to
                        zoom, click the compass to reset the view.
