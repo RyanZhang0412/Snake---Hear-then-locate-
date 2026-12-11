@@ -2,7 +2,7 @@ Acoustic Snake: Hear, then Locate
 EECS 452, Fall 2026, Team 3
 
 A 3D snake game in a LiDAR scan of a real room. Two stacked XVF3800 microphone
-boards form an 8-microphone array; the system recognizes WHAT a player says
+boards form an 8-microphone array. The system recognizes WHAT a player says
 (the keyword picks which snake) and WHERE it was said from (the 3D direction
 steers the snake). Two players can speak at the same time.
 
