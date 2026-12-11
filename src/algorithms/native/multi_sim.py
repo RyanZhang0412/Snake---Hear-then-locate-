@@ -1,4 +1,4 @@
-"""Simulate two talkers at once on the array, for xvf_core --multitest.
+"""Generate two-talker array audio for xvf_core --multitest.
 
 Each mono wav is placed at its own direction with the array geometry (fractional delays in the frequency domain),
 plus one wall reflection per talker and some diffuse noise; the lower board gets the same extra delay the live

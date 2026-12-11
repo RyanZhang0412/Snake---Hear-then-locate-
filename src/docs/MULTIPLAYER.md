@@ -1,6 +1,6 @@
 # Multiplayer Back End (`backend/multiplayer`)
 
-`python app.py --multiplayer` starts `backend/multiplayer_app.py`, which hosts the 3D game (`frontend/game.html`), the exported LiDAR levels (`mapping/levels/`), and the multiplayer session state for Spoken Bond and Keyword Duel. Live two-talker separation runs in `algorithms/native/xvf_core` (see [algorithms/native/README.md](../algorithms/native/README.md) and [ACOUSTIC_PROTOCOL.md](ACOUSTIC_PROTOCOL.md)), while `backend/multiplayer/` handles player rosters, keyword routing, loudness-weighted vector addition, and simulated demo input.
+`python app.py --multiplayer` starts `backend/multiplayer_app.py`, which hosts the 3D game (`frontend/game.html`), the exported LiDAR levels (`mapping/levels/`), and the multiplayer session state for Spoken Bond and Keyword Duel. Live two-talker separation runs in `algorithms/native/xvf_core` (see [algorithms/native/README.md](../algorithms/native/README.md) and [ACOUSTIC_PROTOCOL.md](ACOUSTIC_PROTOCOL.md)), while `backend/multiplayer/` handles player rosters, keyword routing, loudness-weighted vector addition, and manual demo input.
 
 ## Modes
 
@@ -18,7 +18,7 @@ python app.py --multiplayer
 
 This opens `http://127.0.0.1:8000/snake3d/game.html` (or double-click `hardware\windows\Multiplayer-Demo.cmd` on Windows). Pass `--port 0` if port 8000 is busy. Level files are loaded from `mapping/levels/hall_0807/` (`?map=test`) and `mapping/levels/scene_1202/` (`?map=school`).
 
-While the server is running in demo mode, you can push simulated Spoken Bond or Duel keyword events from the terminal and watch `game.html` respond over WebSocket:
+While the server is running in demo mode, you can send Spoken Bond or Duel keyword events manually from the terminal and watch `game.html` respond over WebSocket:
 
 ```bash
 python -m backend.multiplayer.mp_demo_sender bond p1=.02 p4=.02
@@ -73,7 +73,7 @@ When running on the Python capture path instead of `xvf_core`, `multiplayer_spee
 | `POST /api/mp/mode` | Switch between `cooperative` and `competitive` |
 | `POST /api/mp/reset` | Start a new round while keeping registered player directions |
 | `POST /api/mp/register` | Set a player's angle in demo mode |
-| `POST /api/mp/demo` | Inject simulated Spoken Bond voices or a Duel keyword in demo mode |
+| `POST /api/mp/demo` | Inject manual Spoken Bond voice events or a Duel keyword in demo mode |
 
 Mode switches and resets bump the session `epoch` so in-flight audio from an earlier round is ignored.
 

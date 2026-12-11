@@ -1,5 +1,5 @@
 """Re-run the 144 sweep trials and score them at two match thresholds (20 deg, as sweep.json, and 7.5 deg).
-Same simulation as sweep.py; writes sweep_thresholds.json. Run: python rescore.py"""
+Uses sweep.py audio generation; writes sweep_thresholds.json. Run: python rescore.py"""
 import itertools
 import json
 

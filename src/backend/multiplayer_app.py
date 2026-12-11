@@ -441,7 +441,7 @@ def main(argv=None):
         game_url = f"http://{display_host}:{server.server_port}/snake3d/game.html"
         cal_url = f"http://{display_host}:{server.server_port}/"
         ws_note = f" | WS ws://{display_host}:{feed.port}" if feed is not None else ""
-        label = "LIVE" if args.live else "DEMO (simulated inputs)"
+        label = "LIVE" if args.live else "DEMO (manual inputs)"
         print(f"Game {game_url} | Calibration {cal_url}{ws_note} | {label} | Ctrl+C to stop",
               flush=True)
         if not args.no_browser:

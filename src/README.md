@@ -26,7 +26,7 @@ set in a LiDAR scan of a real room.
 
 ```bash
 cd src
-pip install numpy && python app.py --multiplayer      # no hardware: simulated players
+pip install numpy && python app.py --multiplayer      # demo mode; no hardware required
 ```
 
 On the Jetson (see INSTALL.txt): `python app.py --multiplayer --live --spi --bind 0.0.0.0 --no-browser`,
@@ -48,6 +48,5 @@ and calibrate the vertical angle once per venue.
 
 - Measured on the Jetson: C++ pipeline 10-20 ms per window, no false triggers in a quiet room, C++ and Python
   localizers agree exactly (`algorithms/native/parity_check.py`).
-- Simulation only: two or three simultaneous talkers, Bond vector sum (see `../data/two_speaker_eval`).
 - The array is about 9.4 cm wide: talkers closer than about 35° are not separated, a much quieter talker can be
   missed, and strong reflections can take the second beam; registering player directions avoids the last one.

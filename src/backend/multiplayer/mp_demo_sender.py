@@ -1,4 +1,4 @@
-"""Send simulated Spoken Bond or Duel keyword controls to multiplayer_app.py in demo mode."""
+"""Send manual Spoken Bond or Duel keyword controls to multiplayer_app.py in demo mode."""
 import argparse
 import json
 from urllib.request import Request, urlopen

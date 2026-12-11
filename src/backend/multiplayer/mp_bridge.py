@@ -180,7 +180,7 @@ class MultiplayerBridge:
     def register_demo(self, player_id, azimuth, elevation=0.):
         with self.lock:
             if self.input_mode != "demo":
-                raise ValueError("manual simulated registration is disabled in live mode")
+                raise ValueError("manual registration is disabled in live mode")
             self._register(player_id, azimuth, elevation, "demo")
 
     def register_manual(self, player_id, azimuth, elevation=0.):

@@ -26,6 +26,6 @@ ax[1].set_xticks(range(3), ["equal", "−6 dB", "−12 dB"]); ax[1].set_yticks(r
 ax[1].set_xlabel("loudness of the quieter speaker"); ax[1].set_ylabel("wall reflection")
 ax[1].set_title("Separation ≥ 45°: loudness × reflection", loc="left", fontsize=13.5, color=INK)
 for s in ax[1].spines.values(): s.set_visible(False)
-fig.text(.01, -.04, "Simulated: two speech recordings on the real array geometry, 144 trials, our C++ two-speaker stage; a speaker counts as detected when it has its own beam within 7.5°.",
+fig.text(.01, -.04, "Generated array audio: two speech recordings on the real array geometry, 144 trials, our C++ two-speaker stage; a speaker counts as detected when it has its own beam within 7.5°.",
          fontsize=10, color=INK2)
 fig.savefig(HERE / "fig_two_speaker_detection.png", dpi=220, bbox_inches="tight", facecolor="white")

@@ -1,5 +1,5 @@
 """Per-speaker detail for the 144 sweep trials: detection rate of each talker and the angle error of its nearest beam
-during overlap (threshold 7.5 deg). Same simulation as sweep.py; writes sweep_detail.json. Run: python detail.py"""
+during overlap (threshold 7.5 deg). Uses sweep.py audio generation; writes sweep_detail.json. Run: python detail.py"""
 import itertools
 import json
 

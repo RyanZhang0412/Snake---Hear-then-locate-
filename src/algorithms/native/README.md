@@ -59,7 +59,7 @@ At each frequency bin, a ridge-regularized least-squares solve over both steerin
 
 Two-talker separation runs in the C++ pipeline during Duel (and Spoken Bond) once vertical calibration is loaded. `app.py` applies a 0.6 s per-player cooldown in Duel so a repeated partial or cross-beam echo does not trigger twice. Uncheck **separate two talkers** in the game panel or send `{"type":"set_multi_source","enabled":false}` to turn separation off (`multi 0` on `xvf_core` stdin).
 
-Offline test from `src/` with two simulated voices and a wall reflection:
+Offline test from `src/` with two generated voice tracks and a wall reflection:
 
 ```bash
 python algorithms/native/multi_sim.py a.wav 45,10 b.wav 200,0 --start-b 0.3 --offset 0.66 -o /tmp/m.raw

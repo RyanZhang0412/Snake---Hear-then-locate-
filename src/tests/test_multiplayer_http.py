@@ -1,4 +1,4 @@
-"""Local HTTP integration tests with simulated voice input, no hardware required."""
+"""Local HTTP integration tests with manually supplied voice events, no hardware required."""
 from http.server import ThreadingHTTPServer
 import json
 from pathlib import Path

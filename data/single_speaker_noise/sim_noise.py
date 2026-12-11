@@ -1,4 +1,4 @@
-"""Single-speaker 3D localization accuracy in simulated noisy rooms.
+"""Single-speaker 3D localization accuracy with generated room audio.
 
 One talker (real speech clips) at a known 3D direction on the real array geometry (src/config/array.json), plus one
 wall reflection (0.4 gain, 8 ms later, as in multi_sim.py) and one of three kinds of noise:
@@ -13,7 +13,7 @@ Every 256 ms window while the talker speaks is scored: a window with no directio
     Inputs : ../two_speaker_eval/wavs/0.wav and 1.wav (sherpa-onnx KWS test clips, 16 kHz)
     Output : results.json, fig_single_speaker_noise.png
     Run    : python sim_noise.py
-All numbers are SIMULATION on the real array geometry, not live measurements.
+Results use generated array audio and are not live measurements.
 """
 import json
 import sys
@@ -147,7 +147,7 @@ def plot(summary):
         a.set_xlabel("SNR in 450-3800 Hz (dB)"); a.invert_xaxis(); a.grid(alpha=.3)
         a.spines[["top", "right"]].set_visible(False)
     ax[1].legend(frameon=False, fontsize=9, loc="lower left")
-    fig.suptitle("Single talker in noise (simulation, real array geometry, 32 directions x 3 clips)", fontsize=11)
+    fig.suptitle("Single talker in noise (generated audio, real array geometry, 32 directions x 3 clips)", fontsize=11)
     plt.tight_layout()
     plt.savefig(HERE / "fig_single_speaker_noise.png", dpi=160, facecolor="white")
 

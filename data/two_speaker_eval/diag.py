@@ -1,5 +1,5 @@
 """Why is a speaker missed? Classifies every analysis window of the harder sweep conditions: both found, second
-beam on a wall reflection, or only one beam. Same simulation as sweep.py.  Run: python diag.py"""
+beam on a wall reflection, or only one beam. Uses sweep.py audio generation. Run: python diag.py"""
 from sweep import MATCH_DEG, gap, load_clips, simulate
 
 
